@@ -31,6 +31,10 @@ public class CatalogService {
                                   Map<String, String> specifications, List<OfferDetail> offers) {
     }
 
+    public record OfferSnapshot(String offerId, String productId, String name, String sellerId,
+                                BigDecimal priceArs, int stock, boolean available) {
+    }
+
     private final ProductRepository products;
 
     public CatalogService(ProductRepository products) {
@@ -58,6 +62,16 @@ public class CatalogService {
     public ComponentDetail detail(String id) {
         return products.findById(id).map(this::toDetail)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Componente no encontrado"));
+    }
+
+    public OfferSnapshot offer(String offerId) {
+        return products.findAll().stream()
+                .flatMap(product -> product.getOffers().stream()
+                        .filter(offer -> offer.id().equals(offerId))
+                        .map(offer -> new OfferSnapshot(offer.id(), product.getId(), product.getName(),
+                                offer.sellerId(), offer.priceArs(), offer.stock(), offer.isAvailable())))
+                .findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Oferta no encontrada"));
     }
 
     private ComponentDetail toDetail(Product product) {

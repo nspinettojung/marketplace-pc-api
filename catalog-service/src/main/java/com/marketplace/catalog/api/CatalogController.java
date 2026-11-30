@@ -54,4 +54,9 @@ public class CatalogController {
     public CatalogService.ComponentDetail detail(@PathVariable(name = "id") String id) {
         return catalog.detail(id);
     }
+
+    @GetMapping("/offers/{offerId}")
+    public CatalogService.OfferSnapshot offer(@PathVariable(name = "offerId") String offerId) {
+        return catalog.offer(offerId);
+    }
 }

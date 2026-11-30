@@ -1,0 +1,37 @@
+# Backlog — Marketplace de componentes de PC
+
+Estados: ✅ hecha · 🚧 en curso · ⬜ pendiente
+
+Las historias 1 a 4 son las acordadas en la conversación. Las 5 a 14 están **reconstruidas desde el PRD** porque el backlog original solo existía en el historial de chat: confirmar antes de tomarlas como definitivas.
+
+| # | Historia | Servicio(s) | Estado |
+|---|---|---|---|
+| 1 | Catálogo: listado de componentes con ofertas disponibles y precio más barato | catalog-service | ✅ |
+| 2 | Catálogo: búsqueda por nombre, filtros por specs y rango de precio, paginación | catalog-service | ✅ |
+| 3 | Identidad: registro, login JWT y consulta de datos propios | identity-service | ✅ |
+| 4 | Carrito: invitado y registrado, ítems por oferta, cantidades, total en ARS y fusión al iniciar sesión | cart-service | ✅ |
+| 5 | Checkout: orden y subórdenes por vendedor con revalidación de precio y stock | order-service | ⬜ |
+| 6 | Pagos: transferencia bancaria y Mercado Pago sandbox con webhook idempotente | payment-service | ⬜ |
+| 7 | Stock: reservas con TTL y liberación automática | inventory-service | ⬜ |
+| 8 | Vendedor: alta y publicación de ofertas con precio y stock | seller-service | ⬜ |
+| 9 | Armador: compatibilidad CPU/motherboard/RAM con niveles ERROR/WARNING/INFO | compatibility-service | ⬜ |
+| 10 | Armador: consumo de fuente, guardado y enlace compartible de builds | builder-service | ⬜ |
+| 11 | Envíos: cotización, etiquetas y tracking | shipping-service | ⬜ |
+| 12 | Reseñas y calificaciones con compra verificada | review-service | ⬜ |
+| 13 | Facturación electrónica y comisión del marketplace | invoicing-service | ⬜ |
+| 14 | Backoffice: reportes de GMV, órdenes y comisiones | backoffice-service | ⬜ |
+
+## Referencias del PRD
+
+- 1-2: RF-020, RF-021, RF-024, RF-025
+- 3: RF-001, RF-002, RF-003
+- 4: RF-040
+- 5: RF-041 a RF-046
+- 6: RF-050 a RF-056
+- 7: RF-030, RF-031
+- 8: RF-010, RF-022, RF-030
+- 9-10: RF-080 a RF-087
+- 11: RF-060 a RF-062
+- 12: RF-070, RF-071
+- 13: RF-063, RF-064
+- 14: RF-073, RF-074

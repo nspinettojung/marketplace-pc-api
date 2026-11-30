@@ -1,0 +1,7 @@
+package com.marketplace.cart.catalog;
+
+import java.math.BigDecimal;
+
+public record OfferSnapshot(String offerId, String productId, String name, String sellerId,
+                            BigDecimal priceArs, int stock, boolean available) {
+}

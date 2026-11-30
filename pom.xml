@@ -12,6 +12,7 @@
     <modules>
         <module>catalog-service</module>
         <module>identity-service</module>
+        <module>cart-service</module>
     </modules>
 
     <properties>
