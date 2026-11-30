@@ -13,6 +13,7 @@
         <module>catalog-service</module>
         <module>identity-service</module>
         <module>cart-service</module>
+        <module>order-service</module>
     </modules>
 
     <properties>

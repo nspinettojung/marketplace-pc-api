@@ -1,25 +1,27 @@
 # Progreso
 
 **Estado:** en curso
-**Actualizado:** 2026-11-30 16:40
+**Actualizado:** 2026-11-30 17:10
 **Rama:** main
-**Sin commitear:** nada; historias 1-2, 3 y 4 quedaron en tres commits locales.
+**Sin commitear:** historia 5 (`order-service`, módulo en `pom.xml`, notas).
 
 ## Objetivo
-Marketplace de componentes de PC del PRD (ARS, español, frontend externo vía `/api/v1`), en monorepo Maven. Alcance: MVP transaccional catálogo → pago. Historias 1, 2, 3 y 4 terminadas.
+Marketplace de componentes de PC del PRD (ARS, español, frontend externo vía `/api/v1`), en monorepo Maven. Alcance: MVP transaccional catálogo → pago. Historias 1, 2, 3, 4 y 5 terminadas.
 
 ## Dónde me quedé
-Historia 4 (carrito) terminada. Nuevo `cart-service` (H2, puerto 8082): carrito de invitado por id (capability), un carrito por comprador registrado con JWT, ítems por `offerId` que acumulan cantidad, PATCH/DELETE, validación contra catálogo (400 cantidad, 404 oferta, 409 no disponible/sin stock) y merge del carrito invitado al del comprador con revalidación y borrado del invitado. En catálogo se agregó el endpoint interno `GET /api/v1/catalog/offers/{offerId}`. Suite: **37 tests (22 catálogo + 8 identidad + 7 carrito), 0 fallos, BUILD SUCCESS**. Checks HTTP: invitado 10/10 y registrado/merge 10/10. Nada a medias.
+Historia 5 (checkout y órdenes) terminada. Nuevo `order-service` (H2, puerto 8083): `POST /api/v1/orders` toma el carrito propio con Bearer, revalida cada ítem contra catálogo (precio, stock, disponibilidad), divide en subórdenes por vendedor y persiste en `PENDING_PAYMENT`; `GET /orders` (historial propio, más nuevas primero) y `GET /orders/{id}` (dueño 200, otro 403, inexistente 404). Conflicto de checkout devuelve 409 con `issues[]` (`PRICE_CHANGED`, `INSUFFICIENT_STOCK`, `UNAVAILABLE`) y no persiste. Suite: **46 tests (22 catálogo + 8 identidad + 7 carrito + 9 órdenes), 0 fallos, BUILD SUCCESS**. Checks HTTP reales de punta a punta: **27/27**. Nada a medias.
 
 ## Siguiente paso
-`/story` historia 5 (checkout: orden y subórdenes por vendedor con revalidación de precio y stock).
+`/story` historia 6 (pagos: transferencia bancaria y Mercado Pago sandbox con webhook idempotente).
 
 ## Pendiente
-- [ ] `/story` historia 5 con visto bueno → `/pair`.
-- [ ] Resto del backlog: historias 5 a 14.
+- [ ] `/story` historia 6 con visto bueno → `/pair`.
+- [ ] Resto del backlog: historias 6 a 14.
+- [ ] Deuda del checkout: `POST /orders` no es idempotente (repetirlo crea otra orden) y no vacía el carrito (la limpieza va con pagos, historia 6).
+- [ ] Deuda del checkout: los clientes HTTP de `order-service` no tienen timeouts; el historial y el detalle no paginan.
 - [ ] Deuda anotada: búsqueda del catálogo en memoria con N+1; agrupar params en `CatalogQuery`; evaluar Bean Validation; decidir formato del 401 (hoy sin body).
-- [ ] `catalog-service`/`identity-service`/`cart-service` no arrancan sin perfil `local` (no hay datasource en properties base; solo `server.port` en catálogo).
-- [ ] `HttpCatalogClient` sin timeouts: si catálogo no responde, el carrito queda colgado.
+- [ ] `catalog-service`/`identity-service`/`cart-service`/`order-service` no arrancan sin perfil `local` (no hay datasource en properties base; solo `server.port`).
+- [ ] `HttpCatalogClient` del carrito sin timeouts: si catálogo no responde, el carrito queda colgado.
 - [ ] `POST /api/v1/carts` con token devuelve 201 aunque reutilice el carrito existente (semántica a ajustar, quizá 200).
 - [ ] Token inválido en rutas públicas se ignora (se trata como invitado); decidir si debe ser 401.
 - [ ] Concurrencia del carrito resuelta con `synchronized`: válido para una instancia, no para varias.
@@ -31,10 +33,13 @@ Historia 4 (carrito) terminada. Nuevo `cart-service` (H2, puerto 8082): carrito 
 - [x] Revisión de código: hallazgos aplicados y decisiones tomadas (filtro desconocido se ignora; mensajes expuestos).
 - [x] Historia 4: 6 ciclos TDD (carrito vacío, ítems y totales, validaciones, PATCH/DELETE, auth y propiedad, merge); checks HTTP invitado y registrado; puertos separados.
 - [x] Repo git inicializado: catálogo (historias 1-2), identidad (3) y carrito (4) en commits separados.
+- [x] Historia 5: 7 ciclos TDD (orden de un vendedor, división por vendedor, precio, stock/disponibilidad, vacío/401, historial, detalle); checks HTTP reales 27/27; cuatro servicios corriendo juntos.
 
 ## Notas
-- Puertos locales: identity 8080, catalog 8081, cart 8082. `cart-service` apunta a `http://localhost:8081` por defecto (`CATALOG_URL` lo pisa).
-- Decisiones del carrito: el precio se congela al agregar (el checkout revalidará); el stock solo se valida al agregar (la reserva es la historia 7); sin Redis, H2 en modo PostgreSQL.
+- Puertos locales: identity 8080, catalog 8081, cart 8082, order 8083. `cart-service` apunta a `http://localhost:8081` por defecto (`CATALOG_URL` lo pisa); `order-service` a `http://localhost:8082` y `http://localhost:8081` (`CART_URL`/`CATALOG_URL`).
+- Decisiones del checkout: solo compradores registrados (el invitado debe fusionar antes); no reserva stock, solo valida; si el precio cambió se rechaza la orden para que el comprador decida; el carrito no se vacía hasta integrar pagos (historia 6).
+- Para levantar los servicios: `SPRING_PROFILES_ACTIVE=local` **y** perfil Maven `-Plocal` (el perfil Maven aporta H2 runtime).
+- Decisiones del carrito: el precio se congela al agregar (el checkout lo revalida); el stock solo se valida al agregar (la reserva es la historia 7); sin Redis, H2 en modo PostgreSQL.
 - Decisiones de catálogo: filtro de spec desconocido devuelve lista vacía (sin whitelist); `size` máximo 100 (400 si se excede); mensajes de error visibles.
 - `server.error.include-message` está deprecado en Boot 4; la property válida es `spring.web.error.include-message`.
 - No usar `@Component` en filtros agregados a la cadena: Boot los registra además en el contenedor. Se instancia en `SecurityConfig`.

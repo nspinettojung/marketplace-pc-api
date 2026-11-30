@@ -1,0 +1,82 @@
+package com.marketplace.order.api;
+
+import com.marketplace.order.model.Order;
+import com.marketplace.order.model.OrderItem;
+import com.marketplace.order.model.SubOrder;
+import com.marketplace.order.service.OrderService;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/v1/orders")
+public class OrderController {
+
+    private final OrderService orders;
+
+    public OrderController(OrderService orders) {
+        this.orders = orders;
+    }
+
+    public record ItemResponse(String offerId, String productId, String name,
+                               BigDecimal unitPriceArs, int quantity, BigDecimal subtotal) {
+    }
+
+    public record SubOrderResponse(String id, String sellerId, String status,
+                                   BigDecimal subtotalArs, List<ItemResponse> items) {
+    }
+
+    public record OrderResponse(String id, String buyerEmail, Instant createdAt, BigDecimal totalArs,
+                                String status, List<SubOrderResponse> subOrders) {
+    }
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public OrderResponse checkout(Authentication authentication,
+                                  @RequestHeader("Authorization") String authorization) {
+        return toResponse(orders.checkout(authentication.getName(), authorization));
+    }
+
+    @GetMapping
+    public List<OrderResponse> history(Authentication authentication) {
+        return orders.history(authentication.getName()).stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    @GetMapping("/{id}")
+    public OrderResponse detail(Authentication authentication, @PathVariable("id") String id) {
+        return toResponse(orders.detail(authentication.getName(), id));
+    }
+
+    private OrderResponse toResponse(Order order) {
+        List<SubOrderResponse> subOrders = order.getSubOrders().stream()
+                .map(this::toResponse)
+                .toList();
+        return new OrderResponse(order.getId(), order.getBuyerEmail(), order.getCreatedAt(),
+                order.getTotalArs(), order.getStatus().name(), subOrders);
+    }
+
+    private SubOrderResponse toResponse(SubOrder subOrder) {
+        List<ItemResponse> items = subOrder.getItems().stream()
+                .map(this::toResponse)
+                .toList();
+        return new SubOrderResponse(subOrder.getId(), subOrder.getSellerId(), subOrder.getStatus().name(),
+                subOrder.getSubtotalArs(), items);
+    }
+
+    private ItemResponse toResponse(OrderItem item) {
+        return new ItemResponse(item.getOfferId(), item.getProductId(), item.getName(),
+                item.getUnitPriceArs(), item.getQuantity(), item.getSubtotal());
+    }
+}

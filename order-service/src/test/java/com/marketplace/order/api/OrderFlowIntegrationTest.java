@@ -1,0 +1,347 @@
+package com.marketplace.order.api;
+
+import com.marketplace.order.cart.CartClient;
+import com.marketplace.order.cart.CartItemSnapshot;
+import com.marketplace.order.cart.CartSnapshot;
+import com.marketplace.order.catalog.CatalogClient;
+import com.marketplace.order.catalog.OfferSnapshot;
+import com.marketplace.order.repository.OrderRepository;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.client.RestClient;
+
+import javax.crypto.SecretKey;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+class OrderFlowIntegrationTest {
+
+    @LocalServerPort int port;
+
+    @Value("${jwt.secret}") String jwtSecret;
+
+    @Autowired FakeCart cart;
+    @Autowired FakeCatalog catalog;
+    @Autowired OrderRepository orders;
+
+    RestClient http;
+
+    @TestConfiguration
+    static class Fakes {
+
+        @Bean
+        @Primary
+        FakeCart cartClient() {
+            return new FakeCart();
+        }
+
+        @Bean
+        @Primary
+        FakeCatalog catalogClient() {
+            return new FakeCatalog();
+        }
+    }
+
+    static class FakeCart implements CartClient {
+
+        private CartSnapshot snapshot;
+
+        @Override
+        public CartSnapshot ownCart(String authorization) {
+            return snapshot;
+        }
+
+        void set(CartSnapshot snapshot) {
+            this.snapshot = snapshot;
+        }
+
+        void reset() {
+            this.snapshot = new CartSnapshot("cart-1", List.of(), BigDecimal.ZERO);
+        }
+    }
+
+    static class FakeCatalog implements CatalogClient {
+
+        private final Map<String, OfferSnapshot> offers = new HashMap<>();
+
+        @Override
+        public OfferSnapshot offer(String offerId) {
+            return offers.get(offerId);
+        }
+
+        void put(OfferSnapshot offer) {
+            offers.put(offer.offerId(), offer);
+        }
+
+        void reset() {
+            offers.clear();
+        }
+    }
+
+    @BeforeEach
+    void setUp() {
+        http = RestClient.builder().baseUrl("http://localhost:" + port).build();
+        cart.reset();
+        catalog.reset();
+        orders.deleteAll();
+    }
+
+    @Test
+    void createsOrderForSingleSeller() {
+        cart.set(new CartSnapshot("cart-1", List.of(
+                item("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 2)),
+                new BigDecimal("200000")));
+        catalog.put(offer("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 5, true));
+
+        ResponseEntity<OrderController.OrderResponse> response = http.post()
+                .uri("/api/v1/orders")
+                .header("Authorization", "Bearer " + token("ana@example.com"))
+                .retrieve().toEntity(OrderController.OrderResponse.class);
+
+        assertEquals(201, response.getStatusCode().value());
+        OrderController.OrderResponse order = response.getBody();
+        assertNotNull(order);
+        assertNotNull(order.id());
+        assertEquals("PENDING_PAYMENT", order.status());
+        assertEquals(0, order.totalArs().compareTo(new BigDecimal("200000")));
+        assertEquals(1, order.subOrders().size());
+
+        OrderController.SubOrderResponse subOrder = order.subOrders().get(0);
+        assertEquals("seller-1", subOrder.sellerId());
+        assertEquals("PENDING_PAYMENT", subOrder.status());
+        assertEquals(0, subOrder.subtotalArs().compareTo(new BigDecimal("200000")));
+        assertEquals(1, subOrder.items().size());
+
+        OrderController.ItemResponse line = subOrder.items().get(0);
+        assertEquals("offer-1", line.offerId());
+        assertEquals("cpu-1", line.productId());
+        assertEquals("Ryzen 5 7600", line.name());
+        assertEquals(2, line.quantity());
+        assertEquals(0, line.unitPriceArs().compareTo(new BigDecimal("100000")));
+        assertEquals(0, line.subtotal().compareTo(new BigDecimal("200000")));
+    }
+
+    @Test
+    void splitsOrderBySeller() {
+        cart.set(new CartSnapshot("cart-1", List.of(
+                item("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 2),
+                item("offer-2", "ram-1", "RAM 16GB", "seller-2", "50000", 1),
+                item("offer-3", "gpu-1", "RTX 5070", "seller-1", "300000", 1)),
+                new BigDecimal("550000")));
+        catalog.put(offer("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 5, true));
+        catalog.put(offer("offer-2", "ram-1", "RAM 16GB", "seller-2", "50000", 5, true));
+        catalog.put(offer("offer-3", "gpu-1", "RTX 5070", "seller-1", "300000", 5, true));
+
+        OrderController.OrderResponse order = postOrder("ana@example.com").getBody();
+        assertNotNull(order);
+        assertEquals(2, order.subOrders().size());
+        assertEquals(0, order.totalArs().compareTo(new BigDecimal("550000")));
+
+        OrderController.SubOrderResponse first = subOrderOf(order, "seller-1");
+        assertEquals(2, first.items().size());
+        assertEquals(0, first.subtotalArs().compareTo(new BigDecimal("500000")));
+
+        OrderController.SubOrderResponse second = subOrderOf(order, "seller-2");
+        assertEquals(1, second.items().size());
+        assertEquals(0, second.subtotalArs().compareTo(new BigDecimal("50000")));
+    }
+
+    @Test
+    void rejectsCheckoutWhenPriceChanged() {
+        cart.set(new CartSnapshot("cart-1", List.of(
+                item("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 1)),
+                new BigDecimal("100000")));
+        catalog.put(offer("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "90000", 5, true));
+
+        RawResponse response = postOrderRaw("ana@example.com");
+
+        assertEquals(409, response.status());
+        assertTrue(response.body().contains("\"type\":\"PRICE_CHANGED\""));
+        assertTrue(response.body().contains("\"offerId\":\"offer-1\""));
+        assertTrue(orders.findAll().isEmpty());
+    }
+
+    @Test
+    void rejectsCheckoutWhenStockIsInsufficient() {
+        cart.set(new CartSnapshot("cart-1", List.of(
+                item("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 3)),
+                new BigDecimal("300000")));
+        catalog.put(offer("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 2, true));
+
+        RawResponse response = postOrderRaw("ana@example.com");
+
+        assertEquals(409, response.status());
+        assertTrue(response.body().contains("\"type\":\"INSUFFICIENT_STOCK\""));
+        assertTrue(response.body().contains("\"requested\":3"));
+        assertTrue(response.body().contains("\"available\":2"));
+        assertTrue(orders.findAll().isEmpty());
+    }
+
+    @Test
+    void rejectsCheckoutWhenOfferIsUnavailable() {
+        cart.set(new CartSnapshot("cart-1", List.of(
+                item("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 1)),
+                new BigDecimal("100000")));
+        catalog.put(offer("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 0, false));
+
+        RawResponse response = postOrderRaw("ana@example.com");
+
+        assertEquals(409, response.status());
+        assertTrue(response.body().contains("\"type\":\"UNAVAILABLE\""));
+        assertTrue(orders.findAll().isEmpty());
+    }
+
+    @Test
+    void rejectsEmptyCart() {
+        RawResponse response = postOrderRaw("ana@example.com");
+
+        assertEquals(400, response.status());
+        assertTrue(orders.findAll().isEmpty());
+    }
+
+    @Test
+    void rejectsCheckoutWithoutToken() {
+        cart.set(new CartSnapshot("cart-1", List.of(
+                item("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 1)),
+                new BigDecimal("100000")));
+        catalog.put(offer("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 5, true));
+
+        RawResponse response = http.post()
+                .uri("/api/v1/orders")
+                .exchange((request, res) -> new RawResponse(res.getStatusCode().value(),
+                        new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)));
+
+        assertEquals(401, response.status());
+        assertTrue(orders.findAll().isEmpty());
+    }
+
+    @Test
+    void listsOnlyOwnOrdersNewestFirst() {
+        cart.set(new CartSnapshot("cart-1", List.of(
+                item("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 1)),
+                new BigDecimal("100000")));
+        catalog.put(offer("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 5, true));
+        OrderController.OrderResponse first = postOrder("ana@example.com").getBody();
+
+        cart.set(new CartSnapshot("cart-1", List.of(
+                item("offer-2", "ram-1", "RAM 16GB", "seller-2", "50000", 1)),
+                new BigDecimal("50000")));
+        catalog.put(offer("offer-2", "ram-1", "RAM 16GB", "seller-2", "50000", 5, true));
+        OrderController.OrderResponse second = postOrder("ana@example.com").getBody();
+
+        cart.set(new CartSnapshot("cart-2", List.of(
+                item("offer-3", "gpu-1", "RTX 5070", "seller-1", "300000", 1)),
+                new BigDecimal("300000")));
+        catalog.put(offer("offer-3", "gpu-1", "RTX 5070", "seller-1", "300000", 5, true));
+        postOrder("beto@example.com");
+
+        ResponseEntity<OrderController.OrderResponse[]> response = http.get()
+                .uri("/api/v1/orders")
+                .header("Authorization", "Bearer " + token("ana@example.com"))
+                .retrieve().toEntity(OrderController.OrderResponse[].class);
+
+        assertEquals(200, response.getStatusCode().value());
+        OrderController.OrderResponse[] history = response.getBody();
+        assertNotNull(history);
+        assertEquals(2, history.length);
+        assertEquals(second.id(), history[0].id());
+        assertEquals(first.id(), history[1].id());
+    }
+
+    @Test
+    void returnsOrderDetailOnlyToItsOwner() {
+        cart.set(new CartSnapshot("cart-1", List.of(
+                item("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 1)),
+                new BigDecimal("100000")));
+        catalog.put(offer("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 5, true));
+        OrderController.OrderResponse order = postOrder("ana@example.com").getBody();
+        assertNotNull(order);
+
+        ResponseEntity<OrderController.OrderResponse> own = http.get()
+                .uri("/api/v1/orders/{id}", order.id())
+                .header("Authorization", "Bearer " + token("ana@example.com"))
+                .retrieve().toEntity(OrderController.OrderResponse.class);
+
+        assertEquals(200, own.getStatusCode().value());
+        assertNotNull(own.getBody());
+        assertEquals(order.id(), own.getBody().id());
+        assertEquals("ana@example.com", own.getBody().buyerEmail());
+
+        assertEquals(403, getOrderRaw(order.id(), "beto@example.com").status());
+        assertEquals(404, getOrderRaw("no-existe", "ana@example.com").status());
+    }
+
+    private RawResponse getOrderRaw(String orderId, String email) {
+        return http.get()
+                .uri("/api/v1/orders/{id}", orderId)
+                .header("Authorization", "Bearer " + token(email))
+                .exchange((request, response) -> new RawResponse(response.getStatusCode().value(),
+                        new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)));
+    }
+
+    record RawResponse(int status, String body) {
+    }
+
+    private RawResponse postOrderRaw(String email) {
+        return http.post()
+                .uri("/api/v1/orders")
+                .header("Authorization", "Bearer " + token(email))
+                .exchange((request, response) -> new RawResponse(response.getStatusCode().value(),
+                        new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)));
+    }
+
+    private OrderController.SubOrderResponse subOrderOf(OrderController.OrderResponse order, String sellerId) {
+        return order.subOrders().stream()
+                .filter(subOrder -> subOrder.sellerId().equals(sellerId))
+                .findFirst().orElseThrow();
+    }
+
+    private ResponseEntity<OrderController.OrderResponse> postOrder(String email) {
+        return http.post()
+                .uri("/api/v1/orders")
+                .header("Authorization", "Bearer " + token(email))
+                .retrieve().toEntity(OrderController.OrderResponse.class);
+    }
+
+    private CartItemSnapshot item(String offerId, String productId, String name, String sellerId,
+                                  String price, int quantity) {
+        return new CartItemSnapshot(offerId, productId, name, sellerId, new BigDecimal(price), quantity);
+    }
+
+    private OfferSnapshot offer(String offerId, String productId, String name, String sellerId,
+                                String price, int stock, boolean available) {
+        return new OfferSnapshot(offerId, productId, name, sellerId, new BigDecimal(price), stock, available);
+    }
+
+    private String token(String email) {
+        SecretKey key = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
+        Instant now = Instant.now();
+        return Jwts.builder()
+                .subject(email)
+                .claim("role", "BUYER")
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(now.plusSeconds(3600)))
+                .signWith(key)
+                .compact();
+    }
+}
