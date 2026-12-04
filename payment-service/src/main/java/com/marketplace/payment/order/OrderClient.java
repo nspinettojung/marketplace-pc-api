@@ -12,4 +12,9 @@ public interface OrderClient {
      * Marca la orden y sus subórdenes como pagadas. Es idempotente.
      */
     void markPaid(String orderId);
+
+    /**
+     * Cancela la orden y sus subórdenes si seguía pendiente de pago. Es idempotente.
+     */
+    void cancel(String orderId);
 }

@@ -1,6 +1,7 @@
 package com.marketplace.payment.webhook;
 
 import com.marketplace.payment.api.PaymentController;
+import com.marketplace.payment.inventory.InventoryClient;
 import com.marketplace.payment.model.Payment;
 import com.marketplace.payment.model.PaymentStatus;
 import com.marketplace.payment.model.WebhookEvent;
@@ -21,13 +22,16 @@ public class WebhookService {
     private final PaymentRepository payments;
     private final WebhookEventRepository events;
     private final OrderClient orders;
+    private final InventoryClient inventory;
     private final WebhookSignatureVerifier signatures;
 
     public WebhookService(PaymentRepository payments, WebhookEventRepository events,
-                          OrderClient orders, WebhookSignatureVerifier signatures) {
+                          OrderClient orders, InventoryClient inventory,
+                          WebhookSignatureVerifier signatures) {
         this.payments = payments;
         this.events = events;
         this.orders = orders;
+        this.inventory = inventory;
         this.signatures = signatures;
     }
 
@@ -69,12 +73,15 @@ public class WebhookService {
         if (payment.getStatus() == PaymentStatus.REJECTED) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "el pago ya fue rechazado");
         }
+        inventory.confirm(payment.getOrderId());
         orders.markPaid(payment.getOrderId());
         payment.approve();
     }
 
     private void reject(Payment payment) {
         if (payment.getStatus() == PaymentStatus.PENDING) {
+            inventory.release(payment.getOrderId());
+            orders.cancel(payment.getOrderId());
             payment.reject();
         }
     }

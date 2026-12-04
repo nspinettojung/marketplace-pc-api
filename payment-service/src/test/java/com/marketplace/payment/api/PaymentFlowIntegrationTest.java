@@ -1,6 +1,7 @@
 package com.marketplace.payment.api;
 
 import com.marketplace.payment.gateway.MercadoPagoGateway;
+import com.marketplace.payment.inventory.InventoryClient;
 import com.marketplace.payment.model.PaymentStatus;
 import com.marketplace.payment.order.OrderClient;
 import com.marketplace.payment.order.OrderSnapshot;
@@ -44,6 +45,7 @@ class PaymentFlowIntegrationTest {
 
     @Autowired FakeOrder orders;
     @Autowired FakeGateway gateway;
+    @Autowired FakeInventory inventory;
     @Autowired PaymentRepository payments;
     @Autowired WebhookEventRepository events;
 
@@ -63,12 +65,19 @@ class PaymentFlowIntegrationTest {
         FakeGateway fakeMercadoPagoGateway() {
             return new FakeGateway();
         }
+
+        @Bean
+        @Primary
+        FakeInventory inventoryClient() {
+            return new FakeInventory();
+        }
     }
 
     static class FakeOrder implements OrderClient {
 
         private final Map<String, OrderSnapshot> snapshots = new HashMap<>();
         private final List<String> paidOrders = new ArrayList<>();
+        private final List<String> cancelledOrders = new ArrayList<>();
 
         @Override
         public OrderSnapshot order(String orderId, String authorization) {
@@ -80,6 +89,11 @@ class PaymentFlowIntegrationTest {
             paidOrders.add(orderId);
         }
 
+        @Override
+        public void cancel(String orderId) {
+            cancelledOrders.add(orderId);
+        }
+
         void put(OrderSnapshot snapshot) {
             snapshots.put(snapshot.id(), snapshot);
         }
@@ -87,6 +101,28 @@ class PaymentFlowIntegrationTest {
         void reset() {
             snapshots.clear();
             paidOrders.clear();
+            cancelledOrders.clear();
+        }
+    }
+
+    static class FakeInventory implements InventoryClient {
+
+        private final List<String> confirmed = new ArrayList<>();
+        private final List<String> released = new ArrayList<>();
+
+        @Override
+        public void confirm(String orderId) {
+            confirmed.add(orderId);
+        }
+
+        @Override
+        public void release(String orderId) {
+            released.add(orderId);
+        }
+
+        void reset() {
+            confirmed.clear();
+            released.clear();
         }
     }
 
@@ -111,6 +147,7 @@ class PaymentFlowIntegrationTest {
         http = RestClient.builder().baseUrl("http://localhost:" + port).build();
         orders.reset();
         gateway.reset();
+        inventory.reset();
         payments.deleteAll();
         events.deleteAll();
     }
@@ -323,6 +360,7 @@ class PaymentFlowIntegrationTest {
         assertTrue(second.body().contains("IGNORED"));
         assertEquals(1, events.count());
         assertEquals(List.of("order-12"), orders.paidOrders);
+        assertEquals(List.of("order-12"), inventory.confirmed);
     }
 
     @Test
@@ -338,6 +376,8 @@ class PaymentFlowIntegrationTest {
         assertEquals(PaymentStatus.REJECTED,
                 payments.findById(payment.id()).orElseThrow().getStatus());
         assertTrue(orders.paidOrders.isEmpty());
+        assertEquals(List.of("order-13"), inventory.released);
+        assertEquals(List.of("order-13"), orders.cancelledOrders);
     }
 
     @Test
@@ -355,6 +395,9 @@ class PaymentFlowIntegrationTest {
         assertEquals(PaymentStatus.REJECTED,
                 payments.findById(payment.id()).orElseThrow().getStatus());
         assertTrue(orders.paidOrders.isEmpty());
+        assertEquals(List.of("order-14"), inventory.released);
+        assertEquals(List.of("order-14"), orders.cancelledOrders);
+        assertTrue(inventory.confirmed.isEmpty());
     }
 
     @Test
@@ -370,6 +413,7 @@ class PaymentFlowIntegrationTest {
         assertEquals(PaymentStatus.APPROVED,
                 payments.findById(payment.id()).orElseThrow().getStatus());
         assertEquals(List.of("order-8"), orders.paidOrders);
+        assertEquals(List.of("order-8"), inventory.confirmed);
     }
 
     private PaymentController.PaymentResponse createTransfer(String orderId, String email) {

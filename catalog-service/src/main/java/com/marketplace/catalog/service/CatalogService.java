@@ -3,8 +3,10 @@ package com.marketplace.catalog.service;
 import com.marketplace.catalog.domain.Offer;
 import com.marketplace.catalog.model.Product;
 import com.marketplace.catalog.repository.ProductRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
@@ -36,9 +38,12 @@ public class CatalogService {
     }
 
     private final ProductRepository products;
+    private final String internalApiKey;
 
-    public CatalogService(ProductRepository products) {
+    public CatalogService(ProductRepository products,
+                          @Value("${internal.api-key}") String internalApiKey) {
         this.products = products;
+        this.internalApiKey = internalApiKey;
     }
 
     public CatalogPage list(int page, int size, Map<String, String> filters, String query,
@@ -72,6 +77,38 @@ public class CatalogService {
                                 offer.sellerId(), offer.priceArs(), offer.stock(), offer.isAvailable())))
                 .findFirst()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Oferta no encontrada"));
+    }
+
+    /**
+     * Descuento interno de stock al confirmarse una reserva de inventory-service.
+     */
+    @Transactional
+    public OfferSnapshot decreaseStock(String offerId, int quantity, String apiKey) {
+        if (apiKey == null || !apiKey.equals(internalApiKey)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "clave interna inválida");
+        }
+        if (quantity <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "quantity debe ser > 0");
+        }
+        Product product = products.findAll().stream()
+                .filter(candidate -> candidate.getOffers().stream()
+                        .anyMatch(offer -> offer.id().equals(offerId)))
+                .findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Oferta no encontrada"));
+        Offer offer = product.getOffers().stream()
+                .filter(candidate -> candidate.id().equals(offerId))
+                .findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Oferta no encontrada"));
+        if (offer.stock() < quantity) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "stock insuficiente");
+        }
+        Offer updated = new Offer(offer.id(), offer.sellerId(), offer.published(), offer.active(),
+                offer.priceArs(), offer.stock() - quantity);
+        product.getOffers().removeIf(candidate -> candidate.id().equals(offerId));
+        product.addOffer(updated);
+        products.save(product);
+        return new OfferSnapshot(updated.id(), product.getId(), product.getName(),
+                updated.sellerId(), updated.priceArs(), updated.stock(), updated.isAvailable());
     }
 
     private ComponentDetail toDetail(Product product) {

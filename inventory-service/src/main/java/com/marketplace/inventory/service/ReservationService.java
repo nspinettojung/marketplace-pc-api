@@ -1,0 +1,207 @@
+package com.marketplace.inventory.service;
+
+import com.marketplace.inventory.catalog.CatalogStockClient;
+import com.marketplace.inventory.catalog.CatalogStockClient.OfferStock;
+import com.marketplace.inventory.catalog.CatalogStockConflictException;
+import com.marketplace.inventory.model.ReservationItem;
+import com.marketplace.inventory.model.ReservationStatus;
+import com.marketplace.inventory.model.StockReservation;
+import com.marketplace.inventory.repository.StockReservationRepository;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+@Service
+public class ReservationService {
+
+    public record ReserveRequest(String orderId, List<ReservationItem> items) {
+    }
+
+    public record ReservationOutcome(StockReservation reservation, boolean created) {
+    }
+
+    private final StockReservationRepository reservations;
+    private final CatalogStockClient catalog;
+    private final Clock clock;
+    private final Duration ttl;
+    private final String internalApiKey;
+
+    public ReservationService(StockReservationRepository reservations, CatalogStockClient catalog,
+                              Clock clock,
+                              @Value("${inventory.reservation-ttl}") Duration ttl,
+                              @Value("${internal.api-key}") String internalApiKey) {
+        this.reservations = reservations;
+        this.catalog = catalog;
+        this.clock = clock;
+        this.ttl = ttl;
+        this.internalApiKey = internalApiKey;
+    }
+
+    /**
+     * Reserva stock para una orden. Es idempotente por orderId mientras siga activa.
+     * synchronized evita sobreventa entre checkouts concurrentes en esta instancia.
+     */
+    @Transactional
+    public synchronized ReservationOutcome reserve(String apiKey, ReserveRequest request) {
+        requireKey(apiKey);
+        validate(request);
+
+        Instant now = clock.instant();
+        releaseExpiredInternal(now);
+
+        StockReservation existing = reservations.findById(request.orderId()).orElse(null);
+        if (existing != null) {
+            if (existing.getStatus() == ReservationStatus.ACTIVE
+                    || existing.getStatus() == ReservationStatus.CONFIRMED) {
+                return new ReservationOutcome(existing, false);
+            }
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "la reserva anterior ya no está activa");
+        }
+
+        List<Map<String, Object>> issues = new ArrayList<>();
+        List<ReservationItem> items = new ArrayList<>();
+        for (ReservationItem item : request.items()) {
+            OfferStock offer = catalog.offer(item.offerId());
+            if (offer == null || !offer.available()) {
+                issues.add(issue(item.offerId(), "UNAVAILABLE"));
+                continue;
+            }
+            int reserved = activeReserved(item.offerId());
+            int free = offer.stock() - reserved;
+            if (free < item.quantity()) {
+                Map<String, Object> issue = issue(item.offerId(), "INSUFFICIENT_STOCK");
+                issue.put("requested", item.quantity());
+                issue.put("available", Math.max(free, 0));
+                issues.add(issue);
+                continue;
+            }
+            items.add(item);
+        }
+        if (!issues.isEmpty()) {
+            throw new ReservationConflictException(issues);
+        }
+
+        StockReservation saved = reservations.save(
+                new StockReservation(request.orderId(), now, now.plus(ttl), items));
+        return new ReservationOutcome(saved, true);
+    }
+
+    @Transactional(readOnly = true)
+    public StockReservation get(String apiKey, String orderId) {
+        requireKey(apiKey);
+        return find(orderId);
+    }
+
+    @Transactional
+    public StockReservation confirm(String apiKey, String orderId) {
+        requireKey(apiKey);
+        StockReservation reservation = find(orderId);
+        if (reservation.getStatus() == ReservationStatus.CONFIRMED) {
+            return reservation;
+        }
+        if (reservation.getStatus() != ReservationStatus.ACTIVE) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "la reserva no está activa");
+        }
+        for (ReservationItem item : reservation.getItems()) {
+            try {
+                catalog.decrease(item.offerId(), item.quantity());
+            } catch (CatalogStockConflictException exception) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "el stock cambió antes de confirmar la reserva");
+            }
+        }
+        reservation.confirm();
+        return reservations.save(reservation);
+    }
+
+    @Transactional
+    public StockReservation release(String apiKey, String orderId) {
+        requireKey(apiKey);
+        StockReservation reservation = find(orderId);
+        if (reservation.getStatus() == ReservationStatus.CONFIRMED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "la reserva ya fue confirmada");
+        }
+        if (reservation.getStatus() == ReservationStatus.ACTIVE) {
+            reservation.release();
+            return reservations.save(reservation);
+        }
+        return reservation;
+    }
+
+    /**
+     * Marca como expiradas las reservas activas cuyo TTL venció.
+     * Lo invoca el scheduler y también cada reserva nueva.
+     */
+    @Transactional
+    public int releaseExpired() {
+        return releaseExpiredInternal(clock.instant());
+    }
+
+    private int releaseExpiredInternal(Instant now) {
+        List<StockReservation> due = reservations
+                .findByStatusAndExpiresAtLessThanEqual(ReservationStatus.ACTIVE, now);
+        due.forEach(StockReservation::expire);
+        reservations.saveAll(due);
+        return due.size();
+    }
+
+    private int activeReserved(String offerId) {
+        return reservations.findByStatus(ReservationStatus.ACTIVE).stream()
+                .flatMap(reservation -> reservation.getItems().stream())
+                .filter(item -> item.offerId().equals(offerId))
+                .mapToInt(ReservationItem::quantity)
+                .sum();
+    }
+
+    private StockReservation find(String orderId) {
+        return reservations.findById(orderId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "reserva no encontrada"));
+    }
+
+    private void requireKey(String apiKey) {
+        if (apiKey == null || !apiKey.equals(internalApiKey)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "clave interna inválida");
+        }
+    }
+
+    private void validate(ReserveRequest request) {
+        if (request == null || request.orderId() == null || request.orderId().isBlank()
+                || request.items() == null || request.items().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "reserva incompleta");
+        }
+        Set<String> offerIds = new HashSet<>();
+        for (ReservationItem item : request.items()) {
+            if (item == null || item.offerId() == null || item.offerId().isBlank()
+                    || item.quantity() <= 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ítem de reserva inválido");
+            }
+            if (!offerIds.add(item.offerId())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "oferta repetida en la reserva");
+            }
+        }
+    }
+
+    private Map<String, Object> issue(String offerId, String type) {
+        Map<String, Object> issue = new LinkedHashMap<>();
+        issue.put("offerId", offerId);
+        issue.put("type", type);
+        return issue;
+    }
+}

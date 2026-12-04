@@ -50,4 +50,13 @@ public class HttpOrderClient implements OrderClient {
                 .retrieve()
                 .toBodilessEntity();
     }
+
+    @Override
+    public void cancel(String orderId) {
+        http.post()
+                .uri("/api/v1/orders/{id}/cancel", orderId)
+                .header("X-Internal-Api-Key", internalApiKey)
+                .retrieve()
+                .toBodilessEntity();
+    }
 }

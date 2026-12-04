@@ -5,6 +5,9 @@ import com.marketplace.order.cart.CartItemSnapshot;
 import com.marketplace.order.cart.CartSnapshot;
 import com.marketplace.order.catalog.CatalogClient;
 import com.marketplace.order.catalog.OfferSnapshot;
+import com.marketplace.order.inventory.InventoryClient;
+import com.marketplace.order.inventory.ReservationConflictException;
+import com.marketplace.order.inventory.ReservationItem;
 import com.marketplace.order.model.OrderStatus;
 import com.marketplace.order.repository.OrderRepository;
 import io.jsonwebtoken.Jwts;
@@ -25,6 +28,7 @@ import javax.crypto.SecretKey;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -44,6 +48,7 @@ class OrderFlowIntegrationTest {
 
     @Autowired FakeCart cart;
     @Autowired FakeCatalog catalog;
+    @Autowired FakeInventory inventory;
     @Autowired OrderRepository orders;
 
     RestClient http;
@@ -61,6 +66,12 @@ class OrderFlowIntegrationTest {
         @Primary
         FakeCatalog catalogClient() {
             return new FakeCatalog();
+        }
+
+        @Bean
+        @Primary
+        FakeInventory inventoryClient() {
+            return new FakeInventory();
         }
     }
 
@@ -100,11 +111,38 @@ class OrderFlowIntegrationTest {
         }
     }
 
+    static class FakeInventory implements InventoryClient {
+
+        record Call(String orderId, List<ReservationItem> items) {
+        }
+
+        private final List<Call> reservations = new ArrayList<>();
+        private List<Map<String, Object>> failure;
+
+        @Override
+        public void reserve(String orderId, List<ReservationItem> items) {
+            if (failure != null) {
+                throw new ReservationConflictException(failure);
+            }
+            reservations.add(new Call(orderId, List.copyOf(items)));
+        }
+
+        void failWith(List<Map<String, Object>> issues) {
+            this.failure = List.copyOf(issues);
+        }
+
+        void reset() {
+            reservations.clear();
+            failure = null;
+        }
+    }
+
     @BeforeEach
     void setUp() {
         http = RestClient.builder().baseUrl("http://localhost:" + port).build();
         cart.reset();
         catalog.reset();
+        inventory.reset();
         orders.deleteAll();
     }
 
@@ -294,6 +332,37 @@ class OrderFlowIntegrationTest {
     }
 
     @Test
+    void reservesStockOnCheckout() {
+        OrderController.OrderResponse order = createSingleSellerOrder();
+        assertNotNull(order);
+
+        assertEquals(1, inventory.reservations.size());
+        FakeInventory.Call call = inventory.reservations.get(0);
+        assertEquals(order.id(), call.orderId());
+        assertEquals(List.of(new ReservationItem("offer-1", 1)), call.items());
+    }
+
+    @Test
+    void rejectsCheckoutWhenInventoryCannotReserve() {
+        cart.set(new CartSnapshot("cart-1", List.of(
+                item("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 1)),
+                new BigDecimal("100000")));
+        catalog.put(offer("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 5, true));
+        inventory.failWith(List.of(Map.of(
+                "offerId", "offer-1",
+                "type", "INSUFFICIENT_STOCK",
+                "requested", 1,
+                "available", 0)));
+
+        RawResponse response = postOrderRaw("ana@example.com");
+
+        assertEquals(409, response.status());
+        assertTrue(response.body().contains("\"type\":\"INSUFFICIENT_STOCK\""));
+        assertTrue(orders.findAll().isEmpty());
+        assertTrue(inventory.reservations.isEmpty());
+    }
+
+    @Test
     void marksOrderPaidFromInternalCallback() {
         OrderController.OrderResponse order = createSingleSellerOrder();
         assertNotNull(order);
@@ -334,6 +403,50 @@ class OrderFlowIntegrationTest {
         assertEquals(404, postPaymentCallback("no-existe", internalApiKey).status());
     }
 
+    @Test
+    void cancelsOrderFromInternalCallback() {
+        OrderController.OrderResponse order = createSingleSellerOrder();
+        assertNotNull(order);
+
+        RawResponse response = postInternal("/api/v1/orders/{id}/cancel", order.id(), internalApiKey);
+
+        assertEquals(200, response.status());
+        assertTrue(response.body().contains("\"status\":\"CANCELLED\""));
+        var stored = orders.findById(order.id()).orElseThrow();
+        assertEquals(OrderStatus.CANCELLED, stored.getStatus());
+        assertTrue(stored.getSubOrders().stream()
+                .allMatch(subOrder -> subOrder.getStatus() == OrderStatus.CANCELLED));
+    }
+
+    @Test
+    void cancelCallbackIsIdempotent() {
+        OrderController.OrderResponse order = createSingleSellerOrder();
+        assertNotNull(order);
+
+        assertEquals(200, postInternal("/api/v1/orders/{id}/cancel", order.id(), internalApiKey).status());
+        assertEquals(200, postInternal("/api/v1/orders/{id}/cancel", order.id(), internalApiKey).status());
+        assertEquals(OrderStatus.CANCELLED, orders.findById(order.id()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void rejectsCancelCallbackWithInvalidKey() {
+        OrderController.OrderResponse order = createSingleSellerOrder();
+        assertNotNull(order);
+
+        assertEquals(401, postInternal("/api/v1/orders/{id}/cancel", order.id(), "otra-clave").status());
+        assertEquals(OrderStatus.PENDING_PAYMENT, orders.findById(order.id()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void rejectsCancelCallbackForPaidOrder() {
+        OrderController.OrderResponse order = createSingleSellerOrder();
+        assertNotNull(order);
+        postInternal("/api/v1/orders/{id}/payment", order.id(), internalApiKey);
+
+        assertEquals(409, postInternal("/api/v1/orders/{id}/cancel", order.id(), internalApiKey).status());
+        assertEquals(OrderStatus.PAID, orders.findById(order.id()).orElseThrow().getStatus());
+    }
+
     private OrderController.OrderResponse createSingleSellerOrder() {
         cart.set(new CartSnapshot("cart-1", List.of(
                 item("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 1)),
@@ -343,7 +456,11 @@ class OrderFlowIntegrationTest {
     }
 
     private RawResponse postPaymentCallback(String orderId, String apiKey) {
-        var spec = http.post().uri("/api/v1/orders/{id}/payment", orderId);
+        return postInternal("/api/v1/orders/{id}/payment", orderId, apiKey);
+    }
+
+    private RawResponse postInternal(String path, String orderId, String apiKey) {
+        var spec = http.post().uri(path, orderId);
         if (apiKey != null) {
             spec = spec.header("X-Internal-Api-Key", apiKey);
         }

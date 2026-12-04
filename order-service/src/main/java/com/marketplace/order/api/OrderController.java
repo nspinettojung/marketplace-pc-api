@@ -66,6 +66,13 @@ public class OrderController {
         return toResponse(orders.markPaid(id, apiKey));
     }
 
+    @PostMapping("/{id}/cancel")
+    public OrderResponse cancel(
+            @PathVariable("id") String id,
+            @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey) {
+        return toResponse(orders.cancel(id, apiKey));
+    }
+
     private OrderResponse toResponse(Order order) {
         List<SubOrderResponse> subOrders = order.getSubOrders().stream()
                 .map(this::toResponse)

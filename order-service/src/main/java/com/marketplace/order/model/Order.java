@@ -63,6 +63,11 @@ public class Order {
         subOrders.forEach(SubOrder::markPaid);
     }
 
+    public void cancel() {
+        this.status = OrderStatus.CANCELLED;
+        subOrders.forEach(SubOrder::cancel);
+    }
+
     public String getId() {
         return id;
     }

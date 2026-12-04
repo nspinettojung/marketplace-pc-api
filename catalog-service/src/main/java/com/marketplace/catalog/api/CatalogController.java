@@ -4,6 +4,9 @@ import com.marketplace.catalog.service.CatalogService;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -58,5 +61,16 @@ public class CatalogController {
     @GetMapping("/offers/{offerId}")
     public CatalogService.OfferSnapshot offer(@PathVariable(name = "offerId") String offerId) {
         return catalog.offer(offerId);
+    }
+
+    public record DecreaseStockRequest(int quantity) {
+    }
+
+    @PostMapping("/offers/{offerId}/stock/decrease")
+    public CatalogService.OfferSnapshot decreaseStock(
+            @PathVariable(name = "offerId") String offerId,
+            @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey,
+            @RequestBody DecreaseStockRequest request) {
+        return catalog.decreaseStock(offerId, request.quantity(), apiKey);
     }
 }

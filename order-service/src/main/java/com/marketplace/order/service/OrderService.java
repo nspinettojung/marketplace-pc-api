@@ -5,6 +5,9 @@ import com.marketplace.order.cart.CartItemSnapshot;
 import com.marketplace.order.cart.CartSnapshot;
 import com.marketplace.order.catalog.CatalogClient;
 import com.marketplace.order.catalog.OfferSnapshot;
+import com.marketplace.order.inventory.InventoryClient;
+import com.marketplace.order.inventory.ReservationConflictException;
+import com.marketplace.order.inventory.ReservationItem;
 import com.marketplace.order.model.Order;
 import com.marketplace.order.model.OrderItem;
 import com.marketplace.order.model.OrderStatus;
@@ -28,13 +31,16 @@ public class OrderService {
     private final OrderRepository orders;
     private final CartClient cart;
     private final CatalogClient catalog;
+    private final InventoryClient inventory;
     private final String internalApiKey;
 
     public OrderService(OrderRepository orders, CartClient cart, CatalogClient catalog,
+                        InventoryClient inventory,
                         @Value("${internal.api-key}") String internalApiKey) {
         this.orders = orders;
         this.cart = cart;
         this.catalog = catalog;
+        this.inventory = inventory;
         this.internalApiKey = internalApiKey;
     }
 
@@ -75,7 +81,17 @@ public class OrderService {
             throw new CheckoutConflictException(issues);
         }
 
-        Order order = new Order(UUID.randomUUID().toString(), buyerEmail, Instant.now(),
+        String orderId = UUID.randomUUID().toString();
+        List<ReservationItem> reservationItems = snapshot.items().stream()
+                .map(item -> new ReservationItem(item.offerId(), item.quantity()))
+                .toList();
+        try {
+            inventory.reserve(orderId, reservationItems);
+        } catch (ReservationConflictException exception) {
+            throw new CheckoutConflictException(exception.getIssues());
+        }
+
+        Order order = new Order(orderId, buyerEmail, Instant.now(),
                 OrderStatus.PENDING_PAYMENT);
         bySeller.forEach((sellerId, sellerItems) ->
                 order.addSubOrder(new SubOrder(UUID.randomUUID().toString(), sellerId,
@@ -101,11 +117,8 @@ public class OrderService {
      * Idempotente: si la orden ya está pagada responde igual sin volver a escribir.
      */
     public Order markPaid(String id, String apiKey) {
-        if (apiKey == null || !apiKey.equals(internalApiKey)) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "clave interna inválida");
-        }
-        Order order = orders.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "orden no encontrada"));
+        requireInternalKey(apiKey);
+        Order order = find(id);
         if (order.getStatus() == OrderStatus.PAID) {
             return order;
         }
@@ -115,6 +128,34 @@ public class OrderService {
         }
         order.markPaid();
         return orders.save(order);
+    }
+
+    /**
+     * Callback interno desde payment-service cuando el pago fue rechazado o venció.
+     */
+    public Order cancel(String id, String apiKey) {
+        requireInternalKey(apiKey);
+        Order order = find(id);
+        if (order.getStatus() == OrderStatus.CANCELLED) {
+            return order;
+        }
+        if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "la orden ya no se puede cancelar");
+        }
+        order.cancel();
+        return orders.save(order);
+    }
+
+    private Order find(String id) {
+        return orders.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "orden no encontrada"));
+    }
+
+    private void requireInternalKey(String apiKey) {
+        if (apiKey == null || !apiKey.equals(internalApiKey)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "clave interna inválida");
+        }
     }
 
     private Map<String, Object> issue(String offerId, String type) {

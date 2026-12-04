@@ -25,6 +25,7 @@ public class SecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         // Callback interno que usa payment-service; se protege con X-Internal-Api-Key.
                         .requestMatchers(HttpMethod.POST, "/api/v1/orders/*/payment").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/orders/*/cancel").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(
                         new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))

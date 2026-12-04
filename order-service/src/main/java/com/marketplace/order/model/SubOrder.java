@@ -57,6 +57,10 @@ public class SubOrder {
         this.status = OrderStatus.PAID;
     }
 
+    public void cancel() {
+        this.status = OrderStatus.CANCELLED;
+    }
+
     public String getSellerId() {
         return sellerId;
     }
