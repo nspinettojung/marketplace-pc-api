@@ -17,6 +17,7 @@
         <module>payment-service</module>
         <module>inventory-service</module>
         <module>seller-service</module>
+        <module>compatibility-service</module>
     </modules>
 
     <properties>

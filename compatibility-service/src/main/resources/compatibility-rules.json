@@ -1,0 +1,84 @@
+{
+  "version": "v1",
+  "rules": [
+    {
+      "code": "CPU_MOBO_SOCKET_MISMATCH",
+      "severity": "ERROR",
+      "message": "El procesador usa socket {cpu.socket} y la motherboard es {mobo.socket}.",
+      "check": {
+        "type": "ATTRIBUTE_EQUALS",
+        "left": "cpu.socket",
+        "right": "mobo.socket"
+      }
+    },
+    {
+      "code": "CPU_MOBO_CHIPSET_UNSUPPORTED",
+      "severity": "ERROR",
+      "message": "La motherboard no soporta la serie {cpu.series} del procesador.",
+      "check": {
+        "type": "ATTRIBUTE_IN_LIST",
+        "value": "cpu.series",
+        "list": "mobo.supported_cpu_series"
+      }
+    },
+    {
+      "code": "CPU_MOBO_BIOS_UPDATE",
+      "severity": "WARNING",
+      "message": "La motherboard puede requerir una actualización de BIOS para la serie {cpu.series}.",
+      "check": {
+        "type": "ATTRIBUTE_IN_LIST",
+        "value": "cpu.series",
+        "list": "mobo.bios_supports_series"
+      }
+    },
+    {
+      "code": "MOBO_RAM_TYPE_MISMATCH",
+      "severity": "ERROR",
+      "message": "La motherboard usa memoria {mobo.memory_type} y el módulo es {ram.memory_type}.",
+      "check": {
+        "type": "RAM_ATTRIBUTE_EQUALS",
+        "left": "ram.memory_type",
+        "right": "mobo.memory_type"
+      }
+    },
+    {
+      "code": "MOBO_RAM_SLOTS_EXCEEDED",
+      "severity": "ERROR",
+      "message": "La build usa {ram.modules} módulos y la motherboard admite {mobo.memory_slots}.",
+      "check": {
+        "type": "RAM_SUM_LTE",
+        "value": "ram.modules",
+        "max": "mobo.memory_slots"
+      }
+    },
+    {
+      "code": "MOBO_RAM_CAPACITY_EXCEEDED",
+      "severity": "ERROR",
+      "message": "La build suma {ram.capacity_gb} GB y la motherboard admite {mobo.max_memory_gb} GB.",
+      "check": {
+        "type": "RAM_SUM_LTE",
+        "value": "ram.capacity_gb",
+        "max": "mobo.max_memory_gb"
+      }
+    },
+    {
+      "code": "MOBO_RAM_SPEED_REDUCED",
+      "severity": "WARNING",
+      "message": "La memoria funciona a {ram.speed_mhz} MHz y la motherboard admite hasta {mobo.max_memory_speed_mhz} MHz.",
+      "check": {
+        "type": "RAM_MAX_LTE",
+        "value": "ram.speed_mhz",
+        "max": "mobo.max_memory_speed_mhz"
+      }
+    },
+    {
+      "code": "RAM_DUAL_CHANNEL_INFO",
+      "severity": "INFO",
+      "message": "Para aprovechar dual channel se recomiendan al menos 2 módulos de memoria.",
+      "check": {
+        "type": "RAM_TOTAL_MODULES_GTE",
+        "min": 2
+      }
+    }
+  ]
+}
