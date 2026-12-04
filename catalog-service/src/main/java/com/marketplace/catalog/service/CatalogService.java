@@ -14,6 +14,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 
 @Service
 public class CatalogService {
@@ -84,9 +85,7 @@ public class CatalogService {
      */
     @Transactional
     public OfferSnapshot decreaseStock(String offerId, int quantity, String apiKey) {
-        if (apiKey == null || !apiKey.equals(internalApiKey)) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "clave interna inválida");
-        }
+        requireKey(apiKey);
         if (quantity <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "quantity debe ser > 0");
         }
@@ -109,6 +108,99 @@ public class CatalogService {
         products.save(product);
         return new OfferSnapshot(updated.id(), product.getId(), product.getName(),
                 updated.sellerId(), updated.priceArs(), updated.stock(), updated.isAvailable());
+    }
+
+    /**
+     * Publicación de una oferta por parte de seller-service. Una oferta por vendedor y producto.
+     */
+    @Transactional
+    public OfferSnapshot createOffer(String apiKey, String productId, String sellerId,
+                                     BigDecimal priceArs, int stock) {
+        requireKey(apiKey);
+        if (productId == null || productId.isBlank() || sellerId == null || sellerId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "productId y sellerId son obligatorios");
+        }
+        validatePriceAndStock(priceArs, stock);
+        Product product = products.findById(productId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Componente no encontrado"));
+        if (product.getOffers().stream().anyMatch(offer -> offer.sellerId().equals(sellerId))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "el vendedor ya tiene una oferta para este producto");
+        }
+        Offer offer = new Offer("offer-" + UUID.randomUUID(), sellerId, true, true, priceArs, stock);
+        product.addOffer(offer);
+        products.save(product);
+        return toSnapshot(product, offer);
+    }
+
+    /**
+     * Actualización de precio y stock de una oferta propia, desde seller-service.
+     */
+    @Transactional
+    public OfferSnapshot updateOffer(String apiKey, String offerId, String sellerId,
+                                     BigDecimal priceArs, int stock) {
+        requireKey(apiKey);
+        if (sellerId == null || sellerId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "sellerId es obligatorio");
+        }
+        validatePriceAndStock(priceArs, stock);
+        Product product = findProductByOffer(offerId);
+        Offer offer = product.getOffers().stream()
+                .filter(candidate -> candidate.id().equals(offerId))
+                .findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Oferta no encontrada"));
+        if (!offer.sellerId().equals(sellerId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "la oferta pertenece a otro vendedor");
+        }
+        Offer updated = new Offer(offer.id(), offer.sellerId(), offer.published(), offer.active(),
+                priceArs, stock);
+        product.getOffers().removeIf(candidate -> candidate.id().equals(offerId));
+        product.addOffer(updated);
+        products.save(product);
+        return toSnapshot(product, updated);
+    }
+
+    public List<OfferSnapshot> offersBySeller(String apiKey, String sellerId) {
+        requireKey(apiKey);
+        return products.findAll().stream()
+                .flatMap(product -> product.getOffers().stream()
+                        .filter(offer -> offer.sellerId().equals(sellerId))
+                        .map(offer -> toSnapshot(product, offer)))
+                .sorted(Comparator.comparing(OfferSnapshot::offerId))
+                .toList();
+    }
+
+    private Product findProductByOffer(String offerId) {
+        return products.findAll().stream()
+                .filter(product -> product.getOffers().stream()
+                        .anyMatch(offer -> offer.id().equals(offerId)))
+                .findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Oferta no encontrada"));
+    }
+
+    private OfferSnapshot toSnapshot(Product product, Offer offer) {
+        return new OfferSnapshot(offer.id(), product.getId(), product.getName(), offer.sellerId(),
+                offer.priceArs(), offer.stock(), offer.isAvailable());
+    }
+
+    private void validatePriceAndStock(BigDecimal priceArs, int stock) {
+        if (priceArs == null || priceArs.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "priceArs debe ser > 0");
+        }
+        if (stock < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "stock no puede ser negativo");
+        }
+    }
+
+    private void requireKey(String apiKey) {
+        if (apiKey == null || !apiKey.equals(internalApiKey)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "clave interna inválida");
+        }
     }
 
     private ComponentDetail toDetail(Product product) {

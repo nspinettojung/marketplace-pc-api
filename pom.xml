@@ -16,6 +16,7 @@
         <module>order-service</module>
         <module>payment-service</module>
         <module>inventory-service</module>
+        <module>seller-service</module>
     </modules>
 
     <properties>

@@ -13,7 +13,7 @@ Las historias 1 a 4 son las acordadas en la conversación. Las 5 a 14 están **r
 | 5 | Checkout: orden y subórdenes por vendedor con revalidación de precio y stock | order-service | ✅ |
 | 6 | Pagos: transferencia bancaria y Mercado Pago sandbox con webhook idempotente | payment-service | ✅ |
 | 7 | Stock: reservas con TTL y liberación automática | inventory-service | ✅ |
-| 8 | Vendedor: alta y publicación de ofertas con precio y stock | seller-service | ⬜ |
+| 8 | Vendedor: alta y publicación de ofertas con precio y stock | seller-service | ✅ |
 | 9 | Armador: compatibilidad CPU/motherboard/RAM con niveles ERROR/WARNING/INFO | compatibility-service | ⬜ |
 | 10 | Armador: consumo de fuente, guardado y enlace compartible de builds | builder-service | ⬜ |
 | 11 | Envíos: cotización, etiquetas y tracking | shipping-service | ⬜ |

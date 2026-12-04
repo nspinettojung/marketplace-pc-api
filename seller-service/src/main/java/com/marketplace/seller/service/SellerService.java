@@ -1,0 +1,132 @@
+package com.marketplace.seller.service;
+
+import com.marketplace.seller.catalog.CatalogClient;
+import com.marketplace.seller.catalog.CatalogClient.OfferSnapshot;
+import com.marketplace.seller.catalog.CatalogException;
+import com.marketplace.seller.model.Seller;
+import com.marketplace.seller.model.SellerStatus;
+import com.marketplace.seller.repository.SellerRepository;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+@Service
+public class SellerService {
+
+    private final SellerRepository sellers;
+    private final CatalogClient catalog;
+    private final String internalApiKey;
+
+    public SellerService(SellerRepository sellers, CatalogClient catalog,
+                         @Value("${internal.api-key}") String internalApiKey) {
+        this.sellers = sellers;
+        this.catalog = catalog;
+        this.internalApiKey = internalApiKey;
+    }
+
+    @Transactional
+    public Seller create(String email, String legalName, String cuit) {
+        if (legalName == null || legalName.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "la razón social es obligatoria");
+        }
+        if (cuit == null || !cuit.matches("^\\d{11}$")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "el CUIT debe tener 11 dígitos");
+        }
+        if (sellers.findByEmail(email).isPresent()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "el email ya tiene un vendedor registrado");
+        }
+        if (sellers.existsByCuit(cuit)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "el CUIT ya está registrado");
+        }
+        return sellers.save(new Seller(UUID.randomUUID().toString(), email, legalName, cuit,
+                Instant.now()));
+    }
+
+    public Seller me(String email) {
+        return sellers.findByEmail(email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "vendedor no encontrado"));
+    }
+
+    @Transactional
+    public Seller approve(String apiKey, String sellerId) {
+        requireKey(apiKey);
+        Seller seller = find(sellerId);
+        seller.approve();
+        return sellers.save(seller);
+    }
+
+    public OfferSnapshot publishOffer(String email, String productId, BigDecimal priceArs, int stock) {
+        Seller seller = requireApproved(email);
+        if (productId == null || productId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "productId es obligatorio");
+        }
+        validatePriceAndStock(priceArs, stock);
+        try {
+            return catalog.createOffer(seller.getId(), productId, priceArs, stock);
+        } catch (CatalogException exception) {
+            throw new ResponseStatusException(HttpStatus.valueOf(exception.getStatus()),
+                    exception.getMessage());
+        }
+    }
+
+    public OfferSnapshot updateOffer(String email, String offerId, BigDecimal priceArs, int stock) {
+        Seller seller = requireApproved(email);
+        validatePriceAndStock(priceArs, stock);
+        try {
+            return catalog.updateOffer(seller.getId(), offerId, priceArs, stock);
+        } catch (CatalogException exception) {
+            throw new ResponseStatusException(HttpStatus.valueOf(exception.getStatus()),
+                    exception.getMessage());
+        }
+    }
+
+    public List<OfferSnapshot> offers(String email) {
+        Seller seller = me(email);
+        try {
+            return catalog.offersBySeller(seller.getId());
+        } catch (CatalogException exception) {
+            throw new ResponseStatusException(HttpStatus.valueOf(exception.getStatus()),
+                    exception.getMessage());
+        }
+    }
+
+    private Seller requireApproved(String email) {
+        Seller seller = me(email);
+        if (seller.getStatus() != SellerStatus.APPROVED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "el vendedor todavía no está aprobado");
+        }
+        return seller;
+    }
+
+    private void validatePriceAndStock(BigDecimal priceArs, int stock) {
+        if (priceArs == null || priceArs.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "priceArs debe ser > 0");
+        }
+        if (stock < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "stock no puede ser negativo");
+        }
+    }
+
+    private Seller find(String sellerId) {
+        return sellers.findById(sellerId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "vendedor no encontrado"));
+    }
+
+    private void requireKey(String apiKey) {
+        if (apiKey == null || !apiKey.equals(internalApiKey)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "clave interna inválida");
+        }
+    }
+}

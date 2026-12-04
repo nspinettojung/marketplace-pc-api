@@ -5,15 +5,18 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -72,5 +75,37 @@ public class CatalogController {
             @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey,
             @RequestBody DecreaseStockRequest request) {
         return catalog.decreaseStock(offerId, request.quantity(), apiKey);
+    }
+
+    public record CreateOfferRequest(String productId, String sellerId,
+                                     BigDecimal priceArs, int stock) {
+    }
+
+    @PostMapping("/offers")
+    @ResponseStatus(HttpStatus.CREATED)
+    public CatalogService.OfferSnapshot createOffer(
+            @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey,
+            @RequestBody CreateOfferRequest request) {
+        return catalog.createOffer(apiKey, request.productId(), request.sellerId(),
+                request.priceArs(), request.stock());
+    }
+
+    public record UpdateOfferRequest(String sellerId, BigDecimal priceArs, int stock) {
+    }
+
+    @PutMapping("/offers/{offerId}")
+    public CatalogService.OfferSnapshot updateOffer(
+            @PathVariable(name = "offerId") String offerId,
+            @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey,
+            @RequestBody UpdateOfferRequest request) {
+        return catalog.updateOffer(apiKey, offerId, request.sellerId(),
+                request.priceArs(), request.stock());
+    }
+
+    @GetMapping("/sellers/{sellerId}/offers")
+    public List<CatalogService.OfferSnapshot> offersBySeller(
+            @PathVariable(name = "sellerId") String sellerId,
+            @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey) {
+        return catalog.offersBySeller(apiKey, sellerId);
     }
 }
