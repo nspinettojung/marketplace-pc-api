@@ -59,6 +59,13 @@ public class OrderController {
         return toResponse(orders.detail(authentication.getName(), id));
     }
 
+    @PostMapping("/{id}/payment")
+    public OrderResponse markPaid(
+            @PathVariable("id") String id,
+            @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey) {
+        return toResponse(orders.markPaid(id, apiKey));
+    }
+
     private OrderResponse toResponse(Order order) {
         List<SubOrderResponse> subOrders = order.getSubOrders().stream()
                 .map(this::toResponse)

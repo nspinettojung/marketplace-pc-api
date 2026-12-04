@@ -1,0 +1,105 @@
+package com.marketplace.payment.service;
+
+import com.marketplace.payment.gateway.MercadoPagoGateway;
+import com.marketplace.payment.model.Payment;
+import com.marketplace.payment.model.PaymentMethod;
+import com.marketplace.payment.model.PaymentStatus;
+import com.marketplace.payment.order.OrderClient;
+import com.marketplace.payment.order.OrderSnapshot;
+import com.marketplace.payment.repository.PaymentRepository;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.UUID;
+
+@Service
+public class PaymentService {
+
+    private final PaymentRepository payments;
+    private final OrderClient orders;
+    private final MercadoPagoGateway mercadoPago;
+    private final String transferAlias;
+    private final String transferCbu;
+    private final String transferHolder;
+    private final long transferExpiryHours;
+
+    public PaymentService(PaymentRepository payments, OrderClient orders, MercadoPagoGateway mercadoPago,
+                          @Value("${payment.transfer.alias}") String transferAlias,
+                          @Value("${payment.transfer.cbu}") String transferCbu,
+                          @Value("${payment.transfer.holder}") String transferHolder,
+                          @Value("${payment.transfer.expiry-hours}") long transferExpiryHours) {
+        this.payments = payments;
+        this.orders = orders;
+        this.mercadoPago = mercadoPago;
+        this.transferAlias = transferAlias;
+        this.transferCbu = transferCbu;
+        this.transferHolder = transferHolder;
+        this.transferExpiryHours = transferExpiryHours;
+    }
+
+    @Transactional
+    public Payment create(String buyerEmail, String authorization, String orderId, String rawMethod) {
+        if (orderId == null || orderId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "orderId es obligatorio");
+        }
+        PaymentMethod method = method(rawMethod);
+        OrderSnapshot order = orders.order(orderId, authorization);
+        if (order == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "orden no encontrada");
+        }
+        if (!order.buyerEmail().equals(buyerEmail)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "la orden pertenece a otro comprador");
+        }
+        if (!"PENDING_PAYMENT".equals(order.status())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "la orden no está pendiente de pago");
+        }
+        if (payments.existsByOrderIdAndStatus(orderId, PaymentStatus.APPROVED)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "la orden ya tiene un pago aprobado");
+        }
+        Optional<Payment> pending = payments.findFirstByOrderIdAndMethodAndStatus(
+                orderId, method, PaymentStatus.PENDING);
+        if (pending.isPresent()) {
+            return pending.get();
+        }
+
+        Payment payment = new Payment(UUID.randomUUID().toString(), orderId, buyerEmail, method,
+                PaymentStatus.PENDING, order.totalArs(), Instant.now());
+        if (method == PaymentMethod.TRANSFER) {
+            payment.transferTo(transferAlias, transferCbu, transferHolder,
+                    payment.getCreatedAt().plus(transferExpiryHours, ChronoUnit.HOURS));
+        } else {
+            MercadoPagoGateway.Preference preference = mercadoPago.createPreference(
+                    payment.getId(), payment.getAmountArs(), "Orden " + orderId);
+            payment.preference(preference.preferenceId(), preference.initPoint());
+        }
+        return payments.save(payment);
+    }
+
+    @Transactional(readOnly = true)
+    public Payment get(String buyerEmail, String id) {
+        Payment payment = payments.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "pago no encontrado"));
+        if (!payment.getBuyerEmail().equals(buyerEmail)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "el pago pertenece a otro comprador");
+        }
+        return payment;
+    }
+
+    private PaymentMethod method(String rawMethod) {
+        if (rawMethod == null || rawMethod.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "method es obligatorio");
+        }
+        try {
+            return PaymentMethod.valueOf(rawMethod.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "método de pago inválido");
+        }
+    }
+}

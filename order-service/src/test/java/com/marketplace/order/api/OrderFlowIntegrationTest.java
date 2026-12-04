@@ -5,6 +5,7 @@ import com.marketplace.order.cart.CartItemSnapshot;
 import com.marketplace.order.cart.CartSnapshot;
 import com.marketplace.order.catalog.CatalogClient;
 import com.marketplace.order.catalog.OfferSnapshot;
+import com.marketplace.order.model.OrderStatus;
 import com.marketplace.order.repository.OrderRepository;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
@@ -39,6 +40,7 @@ class OrderFlowIntegrationTest {
     @LocalServerPort int port;
 
     @Value("${jwt.secret}") String jwtSecret;
+    @Value("${internal.api-key}") String internalApiKey;
 
     @Autowired FakeCart cart;
     @Autowired FakeCatalog catalog;
@@ -289,6 +291,64 @@ class OrderFlowIntegrationTest {
 
         assertEquals(403, getOrderRaw(order.id(), "beto@example.com").status());
         assertEquals(404, getOrderRaw("no-existe", "ana@example.com").status());
+    }
+
+    @Test
+    void marksOrderPaidFromInternalCallback() {
+        OrderController.OrderResponse order = createSingleSellerOrder();
+        assertNotNull(order);
+
+        RawResponse response = postPaymentCallback(order.id(), internalApiKey);
+
+        assertEquals(200, response.status());
+        assertTrue(response.body().contains("\"status\":\"PAID\""));
+        var stored = orders.findById(order.id()).orElseThrow();
+        assertEquals(OrderStatus.PAID, stored.getStatus());
+        assertTrue(stored.getSubOrders().stream()
+                .allMatch(subOrder -> subOrder.getStatus() == OrderStatus.PAID));
+    }
+
+    @Test
+    void rejectsPaymentCallbackWithInvalidKey() {
+        OrderController.OrderResponse order = createSingleSellerOrder();
+        assertNotNull(order);
+
+        assertEquals(401, postPaymentCallback(order.id(), "otra-clave").status());
+        assertEquals(401, postPaymentCallback(order.id(), null).status());
+        assertEquals(OrderStatus.PENDING_PAYMENT,
+                orders.findById(order.id()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void paymentCallbackIsIdempotent() {
+        OrderController.OrderResponse order = createSingleSellerOrder();
+        assertNotNull(order);
+
+        assertEquals(200, postPaymentCallback(order.id(), internalApiKey).status());
+        assertEquals(200, postPaymentCallback(order.id(), internalApiKey).status());
+        assertEquals(OrderStatus.PAID, orders.findById(order.id()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void rejectsPaymentCallbackForMissingOrder() {
+        assertEquals(404, postPaymentCallback("no-existe", internalApiKey).status());
+    }
+
+    private OrderController.OrderResponse createSingleSellerOrder() {
+        cart.set(new CartSnapshot("cart-1", List.of(
+                item("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 1)),
+                new BigDecimal("100000")));
+        catalog.put(offer("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 5, true));
+        return postOrder("ana@example.com").getBody();
+    }
+
+    private RawResponse postPaymentCallback(String orderId, String apiKey) {
+        var spec = http.post().uri("/api/v1/orders/{id}/payment", orderId);
+        if (apiKey != null) {
+            spec = spec.header("X-Internal-Api-Key", apiKey);
+        }
+        return spec.exchange((request, response) -> new RawResponse(response.getStatusCode().value(),
+                new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)));
     }
 
     private RawResponse getOrderRaw(String orderId, String email) {

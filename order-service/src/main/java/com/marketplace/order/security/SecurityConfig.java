@@ -3,6 +3,7 @@ package com.marketplace.order.security;
 import jakarta.servlet.DispatcherType;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -22,6 +23,8 @@ public class SecurityConfig {
                         // El re-despacho a /error no pasa por el filtro JWT; sin esto los
                         // errores de negocio se convertirían en 401.
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                        // Callback interno que usa payment-service; se protege con X-Internal-Api-Key.
+                        .requestMatchers(HttpMethod.POST, "/api/v1/orders/*/payment").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(
                         new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))

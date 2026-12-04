@@ -58,6 +58,11 @@ public class Order {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
+    public void markPaid() {
+        this.status = OrderStatus.PAID;
+        subOrders.forEach(SubOrder::markPaid);
+    }
+
     public String getId() {
         return id;
     }

@@ -1,0 +1,435 @@
+package com.marketplace.payment.api;
+
+import com.marketplace.payment.gateway.MercadoPagoGateway;
+import com.marketplace.payment.model.PaymentStatus;
+import com.marketplace.payment.order.OrderClient;
+import com.marketplace.payment.order.OrderSnapshot;
+import com.marketplace.payment.repository.PaymentRepository;
+import com.marketplace.payment.repository.WebhookEventRepository;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.client.RestClient;
+
+import javax.crypto.SecretKey;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+class PaymentFlowIntegrationTest {
+
+    @LocalServerPort int port;
+
+    @Value("${jwt.secret}") String jwtSecret;
+    @Value("${mercadopago.webhook-secret}") String webhookSecret;
+
+    @Autowired FakeOrder orders;
+    @Autowired FakeGateway gateway;
+    @Autowired PaymentRepository payments;
+    @Autowired WebhookEventRepository events;
+
+    RestClient http;
+
+    @TestConfiguration
+    static class Fakes {
+
+        @Bean
+        @Primary
+        FakeOrder orderClient() {
+            return new FakeOrder();
+        }
+
+        @Bean
+        @Primary
+        FakeGateway fakeMercadoPagoGateway() {
+            return new FakeGateway();
+        }
+    }
+
+    static class FakeOrder implements OrderClient {
+
+        private final Map<String, OrderSnapshot> snapshots = new HashMap<>();
+        private final List<String> paidOrders = new ArrayList<>();
+
+        @Override
+        public OrderSnapshot order(String orderId, String authorization) {
+            return snapshots.get(orderId);
+        }
+
+        @Override
+        public void markPaid(String orderId) {
+            paidOrders.add(orderId);
+        }
+
+        void put(OrderSnapshot snapshot) {
+            snapshots.put(snapshot.id(), snapshot);
+        }
+
+        void reset() {
+            snapshots.clear();
+            paidOrders.clear();
+        }
+    }
+
+    static class FakeGateway implements MercadoPagoGateway {
+
+        private final List<String> paymentIds = new ArrayList<>();
+
+        @Override
+        public Preference createPreference(String paymentId, BigDecimal amountArs, String description) {
+            paymentIds.add(paymentId);
+            return new Preference("pref-" + paymentId,
+                    "https://sandbox.example.com/checkout?pref=" + paymentId);
+        }
+
+        void reset() {
+            paymentIds.clear();
+        }
+    }
+
+    @BeforeEach
+    void setUp() {
+        http = RestClient.builder().baseUrl("http://localhost:" + port).build();
+        orders.reset();
+        gateway.reset();
+        payments.deleteAll();
+        events.deleteAll();
+    }
+
+    @Test
+    void createsTransferPayment() {
+        orders.put(new OrderSnapshot("order-1", "ana@example.com", "PENDING_PAYMENT",
+                new BigDecimal("729990")));
+
+        ResponseEntity<PaymentController.PaymentResponse> response = http.post()
+                .uri("/api/v1/payments")
+                .header("Authorization", "Bearer " + token("ana@example.com"))
+                .body(new PaymentController.CreateRequest("order-1", "TRANSFER"))
+                .retrieve().toEntity(PaymentController.PaymentResponse.class);
+
+        assertEquals(201, response.getStatusCode().value());
+        PaymentController.PaymentResponse payment = response.getBody();
+        assertNotNull(payment);
+        assertNotNull(payment.id());
+        assertEquals("order-1", payment.orderId());
+        assertEquals("TRANSFER", payment.method());
+        assertEquals("PENDING", payment.status());
+        assertEquals(0, payment.amountArs().compareTo(new BigDecimal("729990")));
+        assertNotNull(payment.transfer());
+        assertEquals("marketplace.mp", payment.transfer().alias());
+        assertEquals("0000003100010000000001", payment.transfer().cbu());
+        assertEquals("Marketplace SA", payment.transfer().holder());
+        assertNotNull(payment.expiresAt());
+        assertTrue(payment.expiresAt().isAfter(Instant.now()));
+    }
+
+    @Test
+    void createsMercadoPagoPreference() {
+        orders.put(new OrderSnapshot("order-2", "ana@example.com", "PENDING_PAYMENT",
+                new BigDecimal("489990")));
+
+        ResponseEntity<PaymentController.PaymentResponse> response = http.post()
+                .uri("/api/v1/payments")
+                .header("Authorization", "Bearer " + token("ana@example.com"))
+                .body(new PaymentController.CreateRequest("order-2", "MERCADO_PAGO"))
+                .retrieve().toEntity(PaymentController.PaymentResponse.class);
+
+        assertEquals(201, response.getStatusCode().value());
+        PaymentController.PaymentResponse payment = response.getBody();
+        assertNotNull(payment);
+        assertEquals("MERCADO_PAGO", payment.method());
+        assertEquals("PENDING", payment.status());
+        assertEquals(0, payment.amountArs().compareTo(new BigDecimal("489990")));
+        assertEquals("pref-" + payment.id(), payment.preferenceId());
+        assertEquals("https://sandbox.example.com/checkout?pref=" + payment.id(), payment.initPoint());
+        assertEquals(null, payment.transfer());
+        assertEquals(List.of(payment.id()), gateway.paymentIds);
+    }
+
+    @Test
+    void rejectsPaymentForAnotherBuyersOrder() {
+        orders.put(new OrderSnapshot("order-3", "beto@example.com", "PENDING_PAYMENT",
+                new BigDecimal("100000")));
+
+        RawResponse response = postRaw("ana@example.com",
+                new PaymentController.CreateRequest("order-3", "TRANSFER"));
+
+        assertEquals(403, response.status());
+        assertTrue(payments.findAll().isEmpty());
+    }
+
+    @Test
+    void rejectsPaymentForMissingOrder() {
+        RawResponse response = postRaw("ana@example.com",
+                new PaymentController.CreateRequest("no-existe", "TRANSFER"));
+
+        assertEquals(404, response.status());
+        assertTrue(payments.findAll().isEmpty());
+    }
+
+    @Test
+    void rejectsPaymentWhenOrderIsNotPending() {
+        orders.put(new OrderSnapshot("order-4", "ana@example.com", "PAID",
+                new BigDecimal("100000")));
+
+        RawResponse response = postRaw("ana@example.com",
+                new PaymentController.CreateRequest("order-4", "TRANSFER"));
+
+        assertEquals(409, response.status());
+        assertTrue(payments.findAll().isEmpty());
+    }
+
+    @Test
+    void rejectsPaymentWithoutToken() {
+        orders.put(new OrderSnapshot("order-5", "ana@example.com", "PENDING_PAYMENT",
+                new BigDecimal("100000")));
+
+        RawResponse response = postRaw(null,
+                new PaymentController.CreateRequest("order-5", "TRANSFER"));
+
+        assertEquals(401, response.status());
+        assertTrue(payments.findAll().isEmpty());
+    }
+
+    @Test
+    void rejectsUnknownPaymentMethod() {
+        orders.put(new OrderSnapshot("order-6", "ana@example.com", "PENDING_PAYMENT",
+                new BigDecimal("100000")));
+
+        RawResponse response = postRaw("ana@example.com",
+                new PaymentController.CreateRequest("order-6", "BITCOIN"));
+
+        assertEquals(400, response.status());
+        assertTrue(payments.findAll().isEmpty());
+    }
+
+    @Test
+    void returnsPaymentDetailOnlyToItsOwner() {
+        orders.put(new OrderSnapshot("order-7", "ana@example.com", "PENDING_PAYMENT",
+                new BigDecimal("200000")));
+        PaymentController.PaymentResponse created = http.post()
+                .uri("/api/v1/payments")
+                .header("Authorization", "Bearer " + token("ana@example.com"))
+                .body(new PaymentController.CreateRequest("order-7", "TRANSFER"))
+                .retrieve().toEntity(PaymentController.PaymentResponse.class).getBody();
+        assertNotNull(created);
+
+        ResponseEntity<PaymentController.PaymentResponse> own = http.get()
+                .uri("/api/v1/payments/{id}", created.id())
+                .header("Authorization", "Bearer " + token("ana@example.com"))
+                .retrieve().toEntity(PaymentController.PaymentResponse.class);
+
+        assertEquals(200, own.getStatusCode().value());
+        assertNotNull(own.getBody());
+        assertEquals(created.id(), own.getBody().id());
+        assertEquals("PENDING", own.getBody().status());
+        assertEquals("marketplace.mp", own.getBody().transfer().alias());
+
+        assertEquals(403, getRaw(created.id(), "beto@example.com").status());
+        assertEquals(404, getRaw("no-existe", "ana@example.com").status());
+        assertEquals(401, getRaw(created.id(), null).status());
+    }
+
+    private RawResponse getRaw(String paymentId, String email) {
+        var spec = http.get().uri("/api/v1/payments/{id}", paymentId);
+        if (email != null) {
+            spec = spec.header("Authorization", "Bearer " + token(email));
+        }
+        return spec.exchange((req, res) -> new RawResponse(
+                res.getStatusCode().value(),
+                new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)));
+    }
+
+    @Test
+    void rejectsWebhookWithInvalidSignature() {
+        PaymentController.PaymentResponse payment = createTransfer("order-9", "ana@example.com");
+        String ts = "1760000000";
+
+        RawResponse response = postWebhook(
+                "ts=" + ts + ",v1=deadbeef", "req-1",
+                new PaymentController.WebhookRequest("evt-9", payment.id(), "approved"));
+
+        assertEquals(401, response.status());
+        assertEquals(PaymentStatus.PENDING,
+                payments.findById(payment.id()).orElseThrow().getStatus());
+        assertTrue(orders.paidOrders.isEmpty());
+        assertTrue(events.findAll().isEmpty());
+    }
+
+    @Test
+    void rejectsWebhookWithoutSignature() {
+        PaymentController.PaymentResponse payment = createTransfer("order-10", "ana@example.com");
+
+        RawResponse response = postWebhook(
+                null, "req-1",
+                new PaymentController.WebhookRequest("evt-10", payment.id(), "approved"));
+
+        assertEquals(401, response.status());
+        assertEquals(PaymentStatus.PENDING,
+                payments.findById(payment.id()).orElseThrow().getStatus());
+        assertTrue(orders.paidOrders.isEmpty());
+        assertTrue(events.findAll().isEmpty());
+    }
+
+    @Test
+    void rejectsIncompleteWebhook() {
+        PaymentController.PaymentResponse payment = createTransfer("order-11", "ana@example.com");
+        String ts = "1760000000";
+
+        RawResponse response = postWebhook(
+                signature(payment.id(), "req-1", ts), "req-1",
+                new PaymentController.WebhookRequest("evt-11", payment.id(), null));
+
+        assertEquals(400, response.status());
+        assertEquals(PaymentStatus.PENDING,
+                payments.findById(payment.id()).orElseThrow().getStatus());
+        assertTrue(orders.paidOrders.isEmpty());
+        assertTrue(events.findAll().isEmpty());
+    }
+
+    @Test
+    void ignoresWebhookReplayedWithSameEventId() {
+        PaymentController.PaymentResponse payment = createTransfer("order-12", "ana@example.com");
+        String ts = "1760000000";
+        String signature = signature(payment.id(), "req-1", ts);
+        PaymentController.WebhookRequest request =
+                new PaymentController.WebhookRequest("evt-12", payment.id(), "approved");
+
+        RawResponse first = postWebhook(signature, "req-1", request);
+        RawResponse second = postWebhook(signature, "req-1", request);
+
+        assertEquals(200, first.status());
+        assertTrue(first.body().contains("PROCESSED"));
+        assertEquals(200, second.status());
+        assertTrue(second.body().contains("IGNORED"));
+        assertEquals(1, events.count());
+        assertEquals(List.of("order-12"), orders.paidOrders);
+    }
+
+    @Test
+    void rejectsPaymentFromWebhook() {
+        PaymentController.PaymentResponse payment = createTransfer("order-13", "ana@example.com");
+        String ts = "1760000000";
+
+        RawResponse response = postWebhook(
+                signature(payment.id(), "req-1", ts), "req-1",
+                new PaymentController.WebhookRequest("evt-13", payment.id(), "rejected"));
+
+        assertEquals(200, response.status());
+        assertEquals(PaymentStatus.REJECTED,
+                payments.findById(payment.id()).orElseThrow().getStatus());
+        assertTrue(orders.paidOrders.isEmpty());
+    }
+
+    @Test
+    void doesNotApprovePaymentAlreadyRejected() {
+        PaymentController.PaymentResponse payment = createTransfer("order-14", "ana@example.com");
+        String ts = "1760000000";
+
+        postWebhook(signature(payment.id(), "req-1", ts), "req-1",
+                new PaymentController.WebhookRequest("evt-14a", payment.id(), "rejected"));
+        RawResponse response = postWebhook(
+                signature(payment.id(), "req-2", ts), "req-2",
+                new PaymentController.WebhookRequest("evt-14b", payment.id(), "approved"));
+
+        assertEquals(409, response.status());
+        assertEquals(PaymentStatus.REJECTED,
+                payments.findById(payment.id()).orElseThrow().getStatus());
+        assertTrue(orders.paidOrders.isEmpty());
+    }
+
+    @Test
+    void approvesPaymentFromValidWebhook() {
+        PaymentController.PaymentResponse payment = createTransfer("order-8", "ana@example.com");
+        String ts = "1760000000";
+
+        RawResponse response = postWebhook(
+                signature(payment.id(), "req-1", ts), "req-1",
+                new PaymentController.WebhookRequest("evt-1", payment.id(), "approved"));
+
+        assertEquals(200, response.status());
+        assertEquals(PaymentStatus.APPROVED,
+                payments.findById(payment.id()).orElseThrow().getStatus());
+        assertEquals(List.of("order-8"), orders.paidOrders);
+    }
+
+    private PaymentController.PaymentResponse createTransfer(String orderId, String email) {
+        orders.put(new OrderSnapshot(orderId, email, "PENDING_PAYMENT", new BigDecimal("200000")));
+        return http.post()
+                .uri("/api/v1/payments")
+                .header("Authorization", "Bearer " + token(email))
+                .body(new PaymentController.CreateRequest(orderId, "TRANSFER"))
+                .retrieve().toEntity(PaymentController.PaymentResponse.class).getBody();
+    }
+
+    private String signature(String paymentId, String requestId, String ts) {
+        try {
+            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            mac.init(new javax.crypto.spec.SecretKeySpec(
+                    webhookSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            byte[] hash = mac.doFinal(("id:" + paymentId + ";request-id:" + requestId
+                    + ";ts:" + ts + ";").getBytes(StandardCharsets.UTF_8));
+            return "ts=" + ts + ",v1=" + java.util.HexFormat.of().formatHex(hash);
+        } catch (Exception exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    private RawResponse postWebhook(String signature, String requestId,
+                                    PaymentController.WebhookRequest request) {
+        var spec = http.post().uri("/api/v1/payments/webhooks/mercadopago");
+        if (signature != null) {
+            spec = spec.header("x-signature", signature);
+        }
+        if (requestId != null) {
+            spec = spec.header("x-request-id", requestId);
+        }
+        return spec.body(request).exchange((req, res) -> new RawResponse(
+                res.getStatusCode().value(),
+                new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)));
+    }
+
+    record RawResponse(int status, String body) {
+    }
+
+    private RawResponse postRaw(String email, PaymentController.CreateRequest request) {
+        var spec = http.post().uri("/api/v1/payments");
+        if (email != null) {
+            spec = spec.header("Authorization", "Bearer " + token(email));
+        }
+        return spec.body(request).exchange((req, res) -> new RawResponse(
+                res.getStatusCode().value(),
+                new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)));
+    }
+
+    private String token(String email) {
+        SecretKey key = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
+        Instant now = Instant.now();
+        return Jwts.builder()
+                .subject(email)
+                .claim("role", "BUYER")
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(now.plusSeconds(3600)))
+                .signWith(key)
+                .compact();
+    }
+}

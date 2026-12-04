@@ -10,6 +10,7 @@ import com.marketplace.order.model.OrderItem;
 import com.marketplace.order.model.OrderStatus;
 import com.marketplace.order.model.SubOrder;
 import com.marketplace.order.repository.OrderRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -27,11 +28,14 @@ public class OrderService {
     private final OrderRepository orders;
     private final CartClient cart;
     private final CatalogClient catalog;
+    private final String internalApiKey;
 
-    public OrderService(OrderRepository orders, CartClient cart, CatalogClient catalog) {
+    public OrderService(OrderRepository orders, CartClient cart, CatalogClient catalog,
+                        @Value("${internal.api-key}") String internalApiKey) {
         this.orders = orders;
         this.cart = cart;
         this.catalog = catalog;
+        this.internalApiKey = internalApiKey;
     }
 
     public Order checkout(String buyerEmail, String authorization) {
@@ -90,6 +94,27 @@ public class OrderService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "la orden pertenece a otro comprador");
         }
         return order;
+    }
+
+    /**
+     * Callback interno desde payment-service cuando el pago fue aprobado.
+     * Idempotente: si la orden ya está pagada responde igual sin volver a escribir.
+     */
+    public Order markPaid(String id, String apiKey) {
+        if (apiKey == null || !apiKey.equals(internalApiKey)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "clave interna inválida");
+        }
+        Order order = orders.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "orden no encontrada"));
+        if (order.getStatus() == OrderStatus.PAID) {
+            return order;
+        }
+        if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "la orden no está pendiente de pago");
+        }
+        order.markPaid();
+        return orders.save(order);
     }
 
     private Map<String, Object> issue(String offerId, String type) {

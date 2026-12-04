@@ -11,7 +11,7 @@ Las historias 1 a 4 son las acordadas en la conversación. Las 5 a 14 están **r
 | 3 | Identidad: registro, login JWT y consulta de datos propios | identity-service | ✅ |
 | 4 | Carrito: invitado y registrado, ítems por oferta, cantidades, total en ARS y fusión al iniciar sesión | cart-service | ✅ |
 | 5 | Checkout: orden y subórdenes por vendedor con revalidación de precio y stock | order-service | ✅ |
-| 6 | Pagos: transferencia bancaria y Mercado Pago sandbox con webhook idempotente | payment-service | ⬜ |
+| 6 | Pagos: transferencia bancaria y Mercado Pago sandbox con webhook idempotente | payment-service | ✅ |
 | 7 | Stock: reservas con TTL y liberación automática | inventory-service | ⬜ |
 | 8 | Vendedor: alta y publicación de ofertas con precio y stock | seller-service | ⬜ |
 | 9 | Armador: compatibilidad CPU/motherboard/RAM con niveles ERROR/WARNING/INFO | compatibility-service | ⬜ |

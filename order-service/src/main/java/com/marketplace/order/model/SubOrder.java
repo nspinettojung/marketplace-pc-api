@@ -53,6 +53,10 @@ public class SubOrder {
         return id;
     }
 
+    public void markPaid() {
+        this.status = OrderStatus.PAID;
+    }
+
     public String getSellerId() {
         return sellerId;
     }
