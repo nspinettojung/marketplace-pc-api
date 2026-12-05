@@ -7,8 +7,10 @@ import com.marketplace.order.service.OrderService;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -71,6 +73,24 @@ public class OrderController {
             @PathVariable("id") String id,
             @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey) {
         return toResponse(orders.cancel(id, apiKey));
+    }
+
+    public record SubOrderStatusRequest(String status) {
+    }
+
+    @GetMapping("/sub-orders/{id}")
+    public OrderService.SubOrderDetail subOrder(
+            @PathVariable("id") String id,
+            @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey) {
+        return orders.subOrder(id, apiKey);
+    }
+
+    @PatchMapping("/sub-orders/{id}/status")
+    public OrderService.SubOrderDetail updateSubOrderStatus(
+            @PathVariable("id") String id,
+            @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey,
+            @RequestBody SubOrderStatusRequest request) {
+        return orders.updateSubOrderStatus(id, request.status(), apiKey);
     }
 
     private OrderResponse toResponse(Order order) {

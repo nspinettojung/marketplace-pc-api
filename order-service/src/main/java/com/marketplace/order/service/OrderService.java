@@ -152,6 +152,90 @@ public class OrderService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "orden no encontrada"));
     }
 
+    public record SubOrderDetail(String id, String orderId, String buyerEmail, String sellerId,
+                                 String status) {
+    }
+
+    /**
+     * Consulta interna de una suborden para que shipping-service arme el envío.
+     */
+    public SubOrderDetail subOrder(String subOrderId, String apiKey) {
+        requireInternalKey(apiKey);
+        Order order = findBySubOrder(subOrderId);
+        return detail(order, findSubOrder(order, subOrderId));
+    }
+
+    /**
+     * Transición interna disparada por shipping-service al crear o mover un envío.
+     * Idempotente: repetir el mismo estado responde igual sin escribir.
+     */
+    public SubOrderDetail updateSubOrderStatus(String subOrderId, String status, String apiKey) {
+        requireInternalKey(apiKey);
+        Order order = findBySubOrder(subOrderId);
+        SubOrder subOrder = findSubOrder(order, subOrderId);
+        OrderStatus target = parseSubOrderStatus(status);
+        if (subOrder.getStatus() == target) {
+            return detail(order, subOrder);
+        }
+        if (!canTransition(subOrder.getStatus(), target)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "transición inválida de " + subOrder.getStatus() + " a " + target);
+        }
+        switch (target) {
+            case PREPARING -> subOrder.markPreparing();
+            case SHIPPED -> subOrder.markShipped();
+            case DELIVERED -> subOrder.markDelivered();
+            default -> throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "estado no soportado para una suborden: " + target);
+        }
+        order.refreshStatusFromSubOrders();
+        Order saved = orders.save(order);
+        return detail(saved, findSubOrder(saved, subOrderId));
+    }
+
+    private Order findBySubOrder(String subOrderId) {
+        return orders.findBySubOrderId(subOrderId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "suborden no encontrada"));
+    }
+
+    private SubOrder findSubOrder(Order order, String subOrderId) {
+        return order.getSubOrders().stream()
+                .filter(subOrder -> subOrder.getId().equals(subOrderId))
+                .findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "suborden no encontrada"));
+    }
+
+    private SubOrderDetail detail(Order order, SubOrder subOrder) {
+        return new SubOrderDetail(subOrder.getId(), order.getId(), order.getBuyerEmail(),
+                subOrder.getSellerId(), subOrder.getStatus().name());
+    }
+
+    private OrderStatus parseSubOrderStatus(String status) {
+        if (status == null || status.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status es obligatorio");
+        }
+        try {
+            return OrderStatus.valueOf(status.trim().toUpperCase());
+        } catch (IllegalArgumentException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status inválido: " + status);
+        }
+    }
+
+    /**
+     * Los envíos a domicilio pasan por SHIPPED, pero el retiro en sucursal o en
+     * el local del vendedor se entrega directo desde PREPARING.
+     */
+    private boolean canTransition(OrderStatus current, OrderStatus target) {
+        return switch (current) {
+            case PAID -> target == OrderStatus.PREPARING;
+            case PREPARING -> target == OrderStatus.SHIPPED || target == OrderStatus.DELIVERED;
+            case SHIPPED -> target == OrderStatus.DELIVERED;
+            default -> false;
+        };
+    }
+
     private void requireInternalKey(String apiKey) {
         if (apiKey == null || !apiKey.equals(internalApiKey)) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "clave interna inválida");

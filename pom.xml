@@ -19,6 +19,7 @@
         <module>seller-service</module>
         <module>compatibility-service</module>
         <module>builder-service</module>
+        <module>shipping-service</module>
     </modules>
 
     <properties>

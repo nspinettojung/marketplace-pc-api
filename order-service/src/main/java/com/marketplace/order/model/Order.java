@@ -68,6 +68,33 @@ public class Order {
         subOrders.forEach(SubOrder::cancel);
     }
 
+    /**
+     * Recalcula el estado global a partir de las subórdenes. Solo aplica cuando
+     * la orden ya está paga o en curso; nunca pisa una cancelación o reembolso.
+     */
+    public void refreshStatusFromSubOrders() {
+        if (status != OrderStatus.PAID && status != OrderStatus.PREPARING
+                && status != OrderStatus.SHIPPED && status != OrderStatus.DELIVERED) {
+            return;
+        }
+        boolean allDelivered = subOrders.stream()
+                .allMatch(subOrder -> subOrder.getStatus() == OrderStatus.DELIVERED);
+        boolean allShipped = subOrders.stream()
+                .allMatch(subOrder -> subOrder.getStatus() == OrderStatus.SHIPPED
+                        || subOrder.getStatus() == OrderStatus.DELIVERED);
+        boolean anyInProgress = subOrders.stream()
+                .anyMatch(subOrder -> subOrder.getStatus() == OrderStatus.PREPARING
+                        || subOrder.getStatus() == OrderStatus.SHIPPED
+                        || subOrder.getStatus() == OrderStatus.DELIVERED);
+        if (allDelivered) {
+            status = OrderStatus.DELIVERED;
+        } else if (allShipped) {
+            status = OrderStatus.SHIPPED;
+        } else if (anyInProgress) {
+            status = OrderStatus.PREPARING;
+        }
+    }
+
     public String getId() {
         return id;
     }

@@ -447,6 +447,128 @@ class OrderFlowIntegrationTest {
         assertEquals(OrderStatus.PAID, orders.findById(order.id()).orElseThrow().getStatus());
     }
 
+    @Test
+    void returnsSubOrderToInternalClientOnly() {
+        OrderController.OrderResponse order = createSingleSellerOrder();
+        assertNotNull(order);
+        postInternal("/api/v1/orders/{id}/payment", order.id(), internalApiKey);
+        String subOrderId = subOrderOf(order, "seller-1").id();
+
+        RawResponse response = getInternal("/api/v1/orders/sub-orders/{id}", subOrderId, internalApiKey);
+
+        assertEquals(200, response.status());
+        assertTrue(response.body().contains("\"orderId\":\"" + order.id() + "\""));
+        assertTrue(response.body().contains("\"buyerEmail\":\"ana@example.com\""));
+        assertTrue(response.body().contains("\"sellerId\":\"seller-1\""));
+        assertTrue(response.body().contains("\"status\":\"PAID\""));
+        assertEquals(401, getInternal("/api/v1/orders/sub-orders/{id}", subOrderId, "otra-clave").status());
+        assertEquals(404, getInternal("/api/v1/orders/sub-orders/{id}", "no-existe", internalApiKey).status());
+    }
+
+    @Test
+    void movesSubOrderThroughLifecycleAndKeepsOrderInSync() {
+        OrderController.OrderResponse order = createSingleSellerOrder();
+        assertNotNull(order);
+        postInternal("/api/v1/orders/{id}/payment", order.id(), internalApiKey);
+        String subOrderId = subOrderOf(order, "seller-1").id();
+
+        RawResponse preparing = patchSubOrderStatus(subOrderId, "PREPARING", internalApiKey);
+        assertEquals(200, preparing.status());
+        assertTrue(preparing.body().contains("\"status\":\"PREPARING\""));
+        assertEquals(OrderStatus.PREPARING, orders.findById(order.id()).orElseThrow().getStatus());
+
+        RawResponse shipped = patchSubOrderStatus(subOrderId, "SHIPPED", internalApiKey);
+        assertEquals(200, shipped.status());
+        assertTrue(shipped.body().contains("\"status\":\"SHIPPED\""));
+        assertEquals(OrderStatus.SHIPPED, orders.findById(order.id()).orElseThrow().getStatus());
+
+        RawResponse delivered = patchSubOrderStatus(subOrderId, "DELIVERED", internalApiKey);
+        assertEquals(200, delivered.status());
+        assertTrue(delivered.body().contains("\"status\":\"DELIVERED\""));
+        assertEquals(OrderStatus.DELIVERED, orders.findById(order.id()).orElseThrow().getStatus());
+
+        RawResponse repeated = patchSubOrderStatus(subOrderId, "DELIVERED", internalApiKey);
+        assertEquals(200, repeated.status());
+        assertEquals(OrderStatus.DELIVERED, orders.findById(order.id()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void rejectsInvalidSubOrderTransition() {
+        OrderController.OrderResponse order = createSingleSellerOrder();
+        assertNotNull(order);
+        postInternal("/api/v1/orders/{id}/payment", order.id(), internalApiKey);
+        String subOrderId = subOrderOf(order, "seller-1").id();
+
+        assertEquals(409, patchSubOrderStatus(subOrderId, "SHIPPED", internalApiKey).status());
+        assertEquals(400, patchSubOrderStatus(subOrderId, "CUALQUIERA", internalApiKey).status());
+        assertEquals(401, patchSubOrderStatus(subOrderId, "PREPARING", "otra-clave").status());
+        assertEquals(OrderStatus.PAID, orders.findById(order.id()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void allowsPickupSubOrderToBeDeliveredWithoutShippedStep() {
+        OrderController.OrderResponse order = createSingleSellerOrder();
+        assertNotNull(order);
+        postInternal("/api/v1/orders/{id}/payment", order.id(), internalApiKey);
+        String subOrderId = subOrderOf(order, "seller-1").id();
+
+        assertEquals(200, patchSubOrderStatus(subOrderId, "PREPARING", internalApiKey).status());
+        RawResponse delivered = patchSubOrderStatus(subOrderId, "DELIVERED", internalApiKey);
+        assertEquals(200, delivered.status());
+        assertTrue(delivered.body().contains("\"status\":\"DELIVERED\""));
+        assertEquals(OrderStatus.DELIVERED, orders.findById(order.id()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void updatesGlobalOrderOnlyWhenAllSubOrdersAreDelivered() {
+        cart.set(new CartSnapshot("cart-1", List.of(
+                item("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 1),
+                item("offer-2", "ram-1", "RAM 16GB", "seller-2", "50000", 1)),
+                new BigDecimal("150000")));
+        catalog.put(offer("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 5, true));
+        catalog.put(offer("offer-2", "ram-1", "RAM 16GB", "seller-2", "50000", 5, true));
+        OrderController.OrderResponse order = postOrder("ana@example.com").getBody();
+        assertNotNull(order);
+        postInternal("/api/v1/orders/{id}/payment", order.id(), internalApiKey);
+        String first = subOrderOf(order, "seller-1").id();
+        String second = subOrderOf(order, "seller-2").id();
+
+        patchSubOrderStatus(first, "PREPARING", internalApiKey);
+        patchSubOrderStatus(first, "SHIPPED", internalApiKey);
+        patchSubOrderStatus(first, "DELIVERED", internalApiKey);
+
+        var stored = orders.findById(order.id()).orElseThrow();
+        assertEquals(OrderStatus.PREPARING, stored.getStatus());
+
+        patchSubOrderStatus(second, "PREPARING", internalApiKey);
+        patchSubOrderStatus(second, "SHIPPED", internalApiKey);
+        assertEquals(OrderStatus.SHIPPED, orders.findById(order.id()).orElseThrow().getStatus());
+
+        patchSubOrderStatus(second, "DELIVERED", internalApiKey);
+        assertEquals(OrderStatus.DELIVERED, orders.findById(order.id()).orElseThrow().getStatus());
+    }
+
+    private RawResponse patchSubOrderStatus(String subOrderId, String status, String apiKey) {
+        var spec = http.patch()
+                .uri("/api/v1/orders/sub-orders/{id}/status", subOrderId)
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .body("{\"status\":\"" + status + "\"}");
+        if (apiKey != null) {
+            spec = spec.header("X-Internal-Api-Key", apiKey);
+        }
+        return spec.exchange((request, response) -> new RawResponse(response.getStatusCode().value(),
+                new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)));
+    }
+
+    private RawResponse getInternal(String path, String id, String apiKey) {
+        var spec = http.get().uri(path, id);
+        if (apiKey != null) {
+            spec = spec.header("X-Internal-Api-Key", apiKey);
+        }
+        return spec.exchange((request, response) -> new RawResponse(response.getStatusCode().value(),
+                new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)));
+    }
+
     private OrderController.OrderResponse createSingleSellerOrder() {
         cart.set(new CartSnapshot("cart-1", List.of(
                 item("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 1)),

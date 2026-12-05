@@ -57,6 +57,18 @@ public class SubOrder {
         this.status = OrderStatus.PAID;
     }
 
+    public void markPreparing() {
+        this.status = OrderStatus.PREPARING;
+    }
+
+    public void markShipped() {
+        this.status = OrderStatus.SHIPPED;
+    }
+
+    public void markDelivered() {
+        this.status = OrderStatus.DELIVERED;
+    }
+
     public void cancel() {
         this.status = OrderStatus.CANCELLED;
     }
