@@ -25,6 +25,7 @@ import javax.crypto.SecretKey;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class CartFlowIntegrationTest {
@@ -172,6 +173,39 @@ class CartFlowIntegrationTest {
                 .uri("/api/v1/carts/{id}/items/{offerId}", cartId, "no-existe")
                 .exchange((request, response) -> response.getStatusCode().value());
         assertEquals(404, missing);
+    }
+
+    @Test
+    void clearsAllItemsOfOwnCart() {
+        String ana = token("ana@example.com");
+        CartController.CartResponse cart = ownCart(ana);
+        addItemAs(cart.id(), "offer-1", 2, ana);
+        addItemAs(cart.id(), "offer-2", 1, ana);
+
+        int cleared = http.delete()
+                .uri("/api/v1/cart/items")
+                .header("Authorization", "Bearer " + ana)
+                .exchange((request, response) -> response.getStatusCode().value());
+        assertEquals(204, cleared);
+
+        CartController.CartResponse empty = ownCart(ana);
+        assertEquals(0, empty.items().size());
+        assertEquals(0, empty.total().compareTo(BigDecimal.ZERO));
+    }
+
+    @Test
+    void clearingCartRequiresTokenAndReturnsJsonError() {
+        int status = http.delete()
+                .uri("/api/v1/cart/items")
+                .exchange((request, response) -> response.getStatusCode().value());
+        assertEquals(401, status);
+
+        String body = http.delete()
+                .uri("/api/v1/cart/items")
+                .exchange((request, response) ->
+                        new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8));
+        assertTrue(body.contains("\"status\":401"));
+        assertTrue(body.contains("se requiere autenticación"));
     }
 
     @Test

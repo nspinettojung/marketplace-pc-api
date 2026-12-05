@@ -71,6 +71,12 @@ public class CartController {
         return toResponse(carts.changeQuantity(id, offerId, request.quantity(), actor(authentication)));
     }
 
+    @DeleteMapping("/cart/items")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void clearOwn(Authentication authentication) {
+        carts.clearOwn(actor(authentication));
+    }
+
     @DeleteMapping("/carts/{id}/items/{offerId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void removeItem(@PathVariable(name = "id") String id,

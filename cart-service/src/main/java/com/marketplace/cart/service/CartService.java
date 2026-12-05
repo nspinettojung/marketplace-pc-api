@@ -105,6 +105,20 @@ public class CartService {
     }
 
     /**
+     * Vacía el carrito del comprador después de un checkout exitoso. Es
+     * idempotente: si el comprador todavía no tiene carrito, no hace nada.
+     */
+    public void clearOwn(String ownerEmail) {
+        if (ownerEmail == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "se requiere autenticación");
+        }
+        carts.findByOwnerEmail(ownerEmail).ifPresent(cart -> {
+            cart.clearItems();
+            carts.save(cart);
+        });
+    }
+
+    /**
      * Suma los ítems del carrito de invitado al carrito del comprador y descarta
      * el de invitado. Revalida disponibilidad y stock antes de tocar el destino.
      */

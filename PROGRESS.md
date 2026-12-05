@@ -1,7 +1,7 @@
 # Progreso
 
 **Estado:** en curso
-**Actualizado:** 2026-12-05 09:48
+**Actualizado:** 2026-12-05 10:30
 **Rama:** main
 **Sin commitear:** nada.
 
@@ -9,6 +9,9 @@
 Marketplace de componentes de PC del PRD (ARS, español, frontend externo vía `/api/v1`), en monorepo Maven. Alcance: MVP transaccional catálogo → pago. Historias 1 a 11 terminadas.
 
 ## Dónde me quedé
+Lote transversal de deuda técnica terminado: timeouts de 2s/5s en los 15 clientes HTTP internos (configurables por `HTTP_CONNECT_TIMEOUT`/`HTTP_READ_TIMEOUT`); 401 con body JSON uniforme en identity, cart, order, payment, seller, builder y shipping; checkout idempotente con `Idempotency-Key` (primer POST `201`, replay `200` con la misma orden) que además vacía el carrito (`DELETE /api/v1/cart/items`); historial `GET /api/v1/orders?page&size` con respuesta `{items,total,page,size}` (size 1-100); catálogo sin N+1 con `@EntityGraph` sobre `offers`/`specifications`. Suite completa: **183 tests, 0 fallos**. Checks HTTP end-to-end del flujo afectado: **21/21**.
+
+## Historia anterior (11)
 Historia 11 (envíos) terminada. Nuevo `shipping-service` (puerto 8089, H2 + JWT): `POST /api/v1/shipping/quotes` (público, zonas CABA/GBA/interior, tarifa base + kg real/volumétrico), `POST/GET /api/v1/shipping/shipments`, `GET /{id}/label` (PDF con OpenPDF), `GET /api/v1/shipping/tracking/{trackingNumber}` (público), `PATCH /{id}/status` (solo el vendedor dueño) y `POST /api/v1/shipping/webhooks/tracking` (`X-Internal-Api-Key`, idempotente por `eventId`). Operadores sandbox `CORREO_ARGENTINO`, `ANDREANI`, `PICKUP_BRANCH` y `PICKUP_SELLER`; el retiro en sucursal/local salta de `READY_FOR_PICKUP` a `DELIVERED`. `order-service` sumó `GET /api/v1/orders/sub-orders/{id}` y `PATCH /api/v1/orders/sub-orders/{id}/status` (internos, idempotentes) y sincroniza el estado global de la orden; el retiro puede entregar directo desde `PREPARING` sin pasar por `SHIPPED`. Se sembraron `seller-1`/`seller-2` aprobados en seller-service. Suite completa: **174 tests (34 catálogo + 8 identidad + 7 carrito + 24 órdenes + 15 pagos + 11 inventario + 16 vendedor + 19 compatibilidad + 21 builder + 19 envíos), 0 fallos**. Checks HTTP reales de envíos end-to-end: **72/72**. Nada a medias.
 
 ## Siguiente paso
@@ -22,8 +25,7 @@ Seguir con `/story` historia 12 (reseñas y calificaciones con compra verificada
 - [ ] Deuda de inventario: confirmar una reserva ya expirada devuelve 409 y deja la orden en `PENDING_PAYMENT` (definir compensación o reintento); confirmación multi-ítem no es atómica si el catálogo falla a mitad; el scheduler y `synchronized` solo protegen una instancia (sin lock distribuido).
 - [ ] Deuda de pagos: al rechazar se cancela la orden, así que no se puede reintentar el pago (coherente con liberar la reserva); sin split (depende de vendedores), sin reembolsos/conciliación/retención (RF-054/055/056), sin verificar la llamada real a Mercado Pago.
 - [ ] Deuda de envíos: operadores simulados sin integración real con Correo Argentino/Andreani; sin devoluciones ni reembolsos logísticos; sin listado paginado de envíos; peso y dimensiones se informan manualmente; webhooks sin reintentos ni cola; el retiro se entrega con el mismo estado `DELIVERED` que un envío a domicilio.
-- [ ] Deuda del checkout: `POST /orders` no es idempotente y no vacía el carrito; clientes HTTP sin timeouts; historial sin paginar.
-- [ ] Deuda anotada: catálogo en memoria con N+1; agrupar params en `CatalogQuery`; evaluar Bean Validation; formato del 401 sin body.
+- [ ] Deuda anotada: el catálogo sigue resolviendo búsqueda/filtros/paginación en memoria (el N+1 ya no existe, pero no se movió a SQL); agrupar params en `CatalogQuery`; evaluar Bean Validation.
 - [ ] Los servicios con H2 no arrancan sin perfil `local`; `POST /carts` autenticado devuelve 201 al reutilizar; token inválido en rutas públicas se ignora.
 
 ## Hecho
@@ -37,6 +39,7 @@ Seguir con `/story` historia 12 (reseñas y calificaciones con compra verificada
 - [x] Historia 9: motor de compatibilidad CPU/motherboard/RAM con reglas versionadas en JSON y severidades ERROR/WARNING/INFO; 19 tests; suite total 129; check HTTP 52/52; commit `feat(compatibility)`.
 - [x] Historia 10: armador con builds guardadas, edición/duplicado, visibilidad compartible, precio y consumo recalculados, y conversión al carrito por vendedor más barato o vendedor único; 21 tests; suite total 150; check HTTP 69/69; commit `feat(builder)`.
 - [x] Historia 11: envíos con cotización pública por zona, envío con etiqueta PDF, seguimiento público, retiro en sucursal/local y actualización de tracking por vendedor o webhook interno idempotente; endpoints internos de suborden en order-service; 19 tests de envíos; suite total 174; check HTTP 72/72.
+- [x] Lote transversal: timeouts en clientes HTTP, 401 con body uniforme, checkout idempotente con vaciado del carrito, historial de órdenes paginado y catálogo sin N+1; 183 tests; check HTTP 21/21.
 - [x] Repo git inicializado; cada historia commiteada por separado.
 
 ## Notas
@@ -47,5 +50,6 @@ Seguir con `/story` historia 12 (reseñas y calificaciones con compra verificada
 - Decisiones de inventario: reservas por `orderId`; el catálogo sigue siendo la fuente de verdad del stock; TTL configurable (15 min); expiración sin Redis con `@Scheduled`; endpoints internos protegidos con `X-Internal-Api-Key`; reutilizar una reserva `ACTIVE`/`CONFIRMED` es idempotente y una reserva `RELEASED`/`EXPIRED` bloquea reintentos con el mismo `orderId`.
 - Decisiones de pagos: gateway abstracto (`MERCADOPAGO_ACCESS_TOKEN` vacío → sandbox local); webhook normalizado `{eventId,paymentId,status}` con firma HMAC; idempotencia por `eventId`; callback interno a `order-service` con `X-Internal-Api-Key`; sin split todavía.
 - Decisiones de envíos: cotización pública y tarifa base + kg facturable (el mayor entre peso real y volumétrico `L×W×H/5000`), con multiplicador por zona (CABA 1000-1499, GBA 1500-1999, interior el resto); operadores sandbox y precio redondeado a ARS. El retiro en sucursal usa una dirección fija por zona y el retiro en el vendedor exige `pickupAddress`; la etiqueta PDF se genera con OpenPDF. El vendedor sale de `/api/v1/sellers/me` y solo el dueño de la suborden puede crear/actualizar el envío; el comprador o el vendedor pueden leerlo y el tracking es público. El webhook interno se protege con `X-Internal-Api-Key` y es idempotente por `eventId`; el estado global de la orden se recalcula cuando todas las subórdenes despachan/entregan, y el retiro puede pasar de `PREPARING` a `DELIVERED` sin `SHIPPED`. `seller-1`/`seller-2` se siembran aprobados en `seller-service/data-local.sql` para los checks locales.
+- Decisiones del lote transversal: `Idempotency-Key` es opcional y se guarda por comprador+clave (máx. 100 caracteres); el replay devuelve `200` y vuelve a vaciar el carrito para que un reintento tras un corte también lo deje limpio. El vaciado es `DELETE /api/v1/cart/items` (idempotente, 204). El historial usa `page` (>= 0, default 0) y `size` (1-100, default 20). Los timeouts son `http.connect-timeout=2s` y `http.read-timeout=5s`, sobreescribibles por variables de entorno; Mercado Pago usa los mismos valores fijos. El 401 uniforme responde `{"status":401,"error":"Unauthorized","message":"se requiere autenticación"}` desde el `authenticationEntryPoint`. El catálogo carga `offers` y `specifications` con `@EntityGraph` en `ProductRepository.findAll()`.
 - Para levantar: `SPRING_PROFILES_ACTIVE=local` **y** perfil Maven `-Plocal` (H2 runtime y datos de ejemplo del catálogo). Maven está en `E:\Program Files\JetBrains\IntelliJ IDEA 2026.3.0.1\plugins\maven-plugin\lib\maven3\bin\mvn.cmd`.
 - Boot 4: `@LocalServerPort` en `org.springframework.boot.test.web.server`; Jackson 3; el `application.properties` de test tapa al de `main` (duplicar properties). Los `.jar` no se repackage solos: para checks HTTP usar `spring-boot:run` o repackage explícito.

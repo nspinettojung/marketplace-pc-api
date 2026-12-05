@@ -2,20 +2,27 @@ package com.marketplace.builder.compatibility;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
 import java.util.List;
 
 import com.marketplace.builder.service.InvalidBuildException;
+import java.time.Duration;
 
 @Component
 public class HttpCompatibilityClient implements CompatibilityClient {
 
     private final RestClient http;
 
-    public HttpCompatibilityClient(@Value("${compatibility.base-url}") String baseUrl) {
-        this.http = RestClient.create(baseUrl);
+    public HttpCompatibilityClient(@Value("${compatibility.base-url}") String baseUrl,
+                             @Value("${http.connect-timeout:2s}") Duration connectTimeout,
+                             @Value("${http.read-timeout:5s}") Duration readTimeout) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(connectTimeout);
+        factory.setReadTimeout(readTimeout);
+        this.http = RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
     }
 
     private record ValidateRequest(String cpuId, String motherboardId, List<RamSelection> rams) {

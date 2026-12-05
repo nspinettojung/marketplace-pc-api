@@ -3,18 +3,25 @@ package com.marketplace.builder.cart;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.stereotype.Component;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
 import java.util.List;
+import java.time.Duration;
 
 @Component
 public class HttpCartClient implements CartClient {
 
     private final RestClient http;
 
-    public HttpCartClient(@Value("${cart.base-url}") String baseUrl) {
-        this.http = RestClient.create(baseUrl);
+    public HttpCartClient(@Value("${cart.base-url}") String baseUrl,
+                             @Value("${http.connect-timeout:2s}") Duration connectTimeout,
+                             @Value("${http.read-timeout:5s}") Duration readTimeout) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(connectTimeout);
+        factory.setReadTimeout(readTimeout);
+        this.http = RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
     }
 
     private record AddItemRequest(String offerId, int quantity) {

@@ -58,4 +58,8 @@ public class Cart {
     public void removeItem(CartItem item) {
         items.remove(item);
     }
+
+    public void clearItems() {
+        items.clear();
+    }
 }

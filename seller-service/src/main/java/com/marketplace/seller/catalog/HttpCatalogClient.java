@@ -3,12 +3,14 @@ package com.marketplace.seller.catalog;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.List;
+import java.time.Duration;
 
 @Component
 public class HttpCatalogClient implements CatalogClient {
@@ -17,8 +19,13 @@ public class HttpCatalogClient implements CatalogClient {
     private final String internalApiKey;
 
     public HttpCatalogClient(@Value("${catalog.base-url}") String baseUrl,
-                             @Value("${internal.api-key}") String internalApiKey) {
-        this.http = RestClient.create(baseUrl);
+                             @Value("${internal.api-key}") String internalApiKey,
+                             @Value("${http.connect-timeout:2s}") Duration connectTimeout,
+                             @Value("${http.read-timeout:5s}") Duration readTimeout) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(connectTimeout);
+        factory.setReadTimeout(readTimeout);
+        this.http = RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
         this.internalApiKey = internalApiKey;
     }
 

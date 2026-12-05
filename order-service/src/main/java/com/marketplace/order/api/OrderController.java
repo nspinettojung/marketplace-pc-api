@@ -5,6 +5,7 @@ import com.marketplace.order.model.OrderItem;
 import com.marketplace.order.model.SubOrder;
 import com.marketplace.order.service.OrderService;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -13,7 +14,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
@@ -42,18 +43,28 @@ public class OrderController {
                                 String status, List<SubOrderResponse> subOrders) {
     }
 
+    public record OrderPageResponse(List<OrderResponse> items, long total, int page, int size) {
+    }
+
     @PostMapping
-    @ResponseStatus(HttpStatus.CREATED)
-    public OrderResponse checkout(Authentication authentication,
-                                  @RequestHeader("Authorization") String authorization) {
-        return toResponse(orders.checkout(authentication.getName(), authorization));
+    public ResponseEntity<OrderResponse> checkout(
+            Authentication authentication,
+            @RequestHeader("Authorization") String authorization,
+            @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey) {
+        OrderService.CheckoutResult result = orders.checkout(authentication.getName(),
+                authorization, idempotencyKey);
+        HttpStatus status = result.replayed() ? HttpStatus.OK : HttpStatus.CREATED;
+        return ResponseEntity.status(status).body(toResponse(result.order()));
     }
 
     @GetMapping
-    public List<OrderResponse> history(Authentication authentication) {
-        return orders.history(authentication.getName()).stream()
-                .map(this::toResponse)
-                .toList();
+    public OrderPageResponse history(
+            Authentication authentication,
+            @RequestParam(name = "page", defaultValue = "0") int page,
+            @RequestParam(name = "size", defaultValue = "20") int size) {
+        OrderService.OrderPage result = orders.history(authentication.getName(), page, size);
+        return new OrderPageResponse(result.items().stream().map(this::toResponse).toList(),
+                result.total(), result.page(), result.size());
     }
 
     @GetMapping("/{id}")

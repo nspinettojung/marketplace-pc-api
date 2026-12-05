@@ -3,6 +3,9 @@ package com.marketplace.catalog.api;
 import com.marketplace.catalog.domain.Offer;
 import com.marketplace.catalog.model.Product;
 import com.marketplace.catalog.repository.ProductRepository;
+import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -13,6 +16,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.math.BigDecimal;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -23,6 +27,7 @@ class CatalogListIntegrationTest {
 
     @Autowired MockMvc mockMvc;
     @Autowired ProductRepository products;
+    @Autowired EntityManagerFactory entityManagerFactory;
 
     @BeforeEach
     void clearData() {
@@ -104,6 +109,25 @@ class CatalogListIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(3))
                 .andExpect(jsonPath("$.items.length()").value(1));
+    }
+
+    @Test
+    void listsCatalogWithoutNPlusOneQueries() throws Exception {
+        for (int i = 0; i < 20; i++) {
+            seed("cpu-" + i, "CPU " + i, "CPU", Map.of("socket", "AM5"),
+                    new Offer("offer-" + i, "seller-1", true, true,
+                            new BigDecimal("100000"), 5));
+        }
+        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        statistics.clear();
+
+        mockMvc.perform(get("/api/v1/catalog/components").param("size", "100"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(20));
+
+        long statements = statistics.getPrepareStatementCount();
+        assertTrue(statements <= 3,
+                "el listado no debería disparar N+1: " + statements + " sentencias");
     }
 
     @Test

@@ -9,6 +9,7 @@ import com.marketplace.order.inventory.InventoryClient;
 import com.marketplace.order.inventory.ReservationConflictException;
 import com.marketplace.order.inventory.ReservationItem;
 import com.marketplace.order.model.OrderStatus;
+import com.marketplace.order.repository.CheckoutIdempotencyRepository;
 import com.marketplace.order.repository.OrderRepository;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
@@ -50,6 +51,7 @@ class OrderFlowIntegrationTest {
     @Autowired FakeCatalog catalog;
     @Autowired FakeInventory inventory;
     @Autowired OrderRepository orders;
+    @Autowired CheckoutIdempotencyRepository idempotency;
 
     RestClient http;
 
@@ -78,10 +80,16 @@ class OrderFlowIntegrationTest {
     static class FakeCart implements CartClient {
 
         private CartSnapshot snapshot;
+        private int clears;
 
         @Override
         public CartSnapshot ownCart(String authorization) {
             return snapshot;
+        }
+
+        @Override
+        public void clear(String authorization) {
+            clears++;
         }
 
         void set(CartSnapshot snapshot) {
@@ -90,6 +98,7 @@ class OrderFlowIntegrationTest {
 
         void reset() {
             this.snapshot = new CartSnapshot("cart-1", List.of(), BigDecimal.ZERO);
+            this.clears = 0;
         }
     }
 
@@ -144,6 +153,7 @@ class OrderFlowIntegrationTest {
         catalog.reset();
         inventory.reset();
         orders.deleteAll();
+        idempotency.deleteAll();
     }
 
     @Test
@@ -272,6 +282,8 @@ class OrderFlowIntegrationTest {
                         new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)));
 
         assertEquals(401, response.status());
+        assertTrue(response.body().contains("\"status\":401"));
+        assertTrue(response.body().contains("se requiere autenticación"));
         assertTrue(orders.findAll().isEmpty());
     }
 
@@ -295,17 +307,92 @@ class OrderFlowIntegrationTest {
         catalog.put(offer("offer-3", "gpu-1", "RTX 5070", "seller-1", "300000", 5, true));
         postOrder("beto@example.com");
 
-        ResponseEntity<OrderController.OrderResponse[]> response = http.get()
+        ResponseEntity<OrderController.OrderPageResponse> response = http.get()
                 .uri("/api/v1/orders")
                 .header("Authorization", "Bearer " + token("ana@example.com"))
-                .retrieve().toEntity(OrderController.OrderResponse[].class);
+                .retrieve().toEntity(OrderController.OrderPageResponse.class);
 
         assertEquals(200, response.getStatusCode().value());
-        OrderController.OrderResponse[] history = response.getBody();
+        OrderController.OrderPageResponse history = response.getBody();
         assertNotNull(history);
-        assertEquals(2, history.length);
-        assertEquals(second.id(), history[0].id());
-        assertEquals(first.id(), history[1].id());
+        assertEquals(2, history.total());
+        assertEquals(2, history.items().size());
+        assertEquals(second.id(), history.items().get(0).id());
+        assertEquals(first.id(), history.items().get(1).id());
+    }
+
+    @Test
+    void paginatesOwnOrderHistory() {
+        for (int i = 1; i <= 3; i++) {
+            cart.set(new CartSnapshot("cart-" + i, List.of(
+                    item("offer-" + i, "cpu-" + i, "CPU " + i, "seller-1", "100000", 1)),
+                    new BigDecimal("100000")));
+            catalog.put(offer("offer-" + i, "cpu-" + i, "CPU " + i, "seller-1", "100000", 5, true));
+            postOrder("ana@example.com");
+        }
+
+        ResponseEntity<OrderController.OrderPageResponse> firstPage = http.get()
+                .uri("/api/v1/orders?page=0&size=2")
+                .header("Authorization", "Bearer " + token("ana@example.com"))
+                .retrieve().toEntity(OrderController.OrderPageResponse.class);
+        assertEquals(200, firstPage.getStatusCode().value());
+        assertNotNull(firstPage.getBody());
+        assertEquals(2, firstPage.getBody().items().size());
+        assertEquals(3, firstPage.getBody().total());
+        assertEquals(0, firstPage.getBody().page());
+        assertEquals(2, firstPage.getBody().size());
+
+        ResponseEntity<OrderController.OrderPageResponse> secondPage = http.get()
+                .uri("/api/v1/orders?page=1&size=2")
+                .header("Authorization", "Bearer " + token("ana@example.com"))
+                .retrieve().toEntity(OrderController.OrderPageResponse.class);
+        assertNotNull(secondPage.getBody());
+        assertEquals(1, secondPage.getBody().items().size());
+        assertEquals(3, secondPage.getBody().total());
+        assertEquals(1, secondPage.getBody().page());
+    }
+
+    @Test
+    void rejectsInvalidHistoryPagination() {
+        assertEquals(400, historyStatus("?page=-1&size=20"));
+        assertEquals(400, historyStatus("?page=0&size=0"));
+        assertEquals(400, historyStatus("?page=0&size=101"));
+    }
+
+    @Test
+    void clearsCartAfterCheckout() {
+        createSingleSellerOrder();
+
+        assertEquals(1, cart.clears);
+    }
+
+    @Test
+    void replaysCheckoutWithSameIdempotencyKey() {
+        cart.set(new CartSnapshot("cart-1", List.of(
+                item("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 1)),
+                new BigDecimal("100000")));
+        catalog.put(offer("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 5, true));
+
+        ResponseEntity<OrderController.OrderResponse> first = postOrderWithKey("ana@example.com",
+                "checkout-1");
+        ResponseEntity<OrderController.OrderResponse> replay = postOrderWithKey("ana@example.com",
+                "checkout-1");
+
+        assertEquals(201, first.getStatusCode().value());
+        assertEquals(200, replay.getStatusCode().value());
+        assertNotNull(first.getBody());
+        assertNotNull(replay.getBody());
+        assertEquals(first.getBody().id(), replay.getBody().id());
+        assertEquals(1, orders.count());
+        assertEquals(1, inventory.reservations.size());
+    }
+
+    @Test
+    void rejectsIdempotencyKeyThatIsTooLong() {
+        RawResponse response = postOrderRaw("ana@example.com", "x".repeat(101));
+
+        assertEquals(400, response.status());
+        assertTrue(orders.findAll().isEmpty());
     }
 
     @Test
@@ -602,11 +689,25 @@ class OrderFlowIntegrationTest {
     }
 
     private RawResponse postOrderRaw(String email) {
-        return http.post()
+        return postOrderRaw(email, null);
+    }
+
+    private RawResponse postOrderRaw(String email, String idempotencyKey) {
+        var spec = http.post()
                 .uri("/api/v1/orders")
-                .header("Authorization", "Bearer " + token(email))
-                .exchange((request, response) -> new RawResponse(response.getStatusCode().value(),
-                        new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)));
+                .header("Authorization", "Bearer " + token(email));
+        if (idempotencyKey != null) {
+            spec = spec.header("Idempotency-Key", idempotencyKey);
+        }
+        return spec.exchange((request, response) -> new RawResponse(response.getStatusCode().value(),
+                new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)));
+    }
+
+    private int historyStatus(String query) {
+        return http.get()
+                .uri("/api/v1/orders" + query)
+                .header("Authorization", "Bearer " + token("ana@example.com"))
+                .exchange((request, response) -> response.getStatusCode().value());
     }
 
     private OrderController.SubOrderResponse subOrderOf(OrderController.OrderResponse order, String sellerId) {
@@ -619,6 +720,15 @@ class OrderFlowIntegrationTest {
         return http.post()
                 .uri("/api/v1/orders")
                 .header("Authorization", "Bearer " + token(email))
+                .retrieve().toEntity(OrderController.OrderResponse.class);
+    }
+
+    private ResponseEntity<OrderController.OrderResponse> postOrderWithKey(String email,
+                                                                           String idempotencyKey) {
+        return http.post()
+                .uri("/api/v1/orders")
+                .header("Authorization", "Bearer " + token(email))
+                .header("Idempotency-Key", idempotencyKey)
                 .retrieve().toEntity(OrderController.OrderResponse.class);
     }
 

@@ -21,6 +21,16 @@ Las historias 1 a 4 son las acordadas en la conversación. Las 5 a 14 están **r
 | 13 | Facturación electrónica y comisión del marketplace | invoicing-service | ⬜ |
 | 14 | Backoffice: reportes de GMV, órdenes y comisiones | backoffice-service | ⬜ |
 
+## Deuda técnica saldada
+
+- Timeouts en los clientes HTTP internos y en el gateway de Mercado Pago.
+- 401 con body JSON uniforme en todos los servicios con seguridad.
+- Checkout idempotente (`Idempotency-Key`) con vaciado del carrito.
+- Historial de órdenes paginado (`page`/`size`).
+- Catálogo sin N+1 al listar componentes.
+
+Queda pendiente sacar la búsqueda/filtros/paginación del catálogo de memoria a SQL, y el resto de la deuda por historia anotada en `PROGRESS.md`.
+
 ## Referencias del PRD
 
 - 1-2: RF-020, RF-021, RF-024, RF-025

@@ -8,12 +8,16 @@ import com.marketplace.order.catalog.OfferSnapshot;
 import com.marketplace.order.inventory.InventoryClient;
 import com.marketplace.order.inventory.ReservationConflictException;
 import com.marketplace.order.inventory.ReservationItem;
+import com.marketplace.order.model.CheckoutIdempotency;
 import com.marketplace.order.model.Order;
 import com.marketplace.order.model.OrderItem;
 import com.marketplace.order.model.OrderStatus;
 import com.marketplace.order.model.SubOrder;
+import com.marketplace.order.repository.CheckoutIdempotencyRepository;
 import com.marketplace.order.repository.OrderRepository;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -29,22 +33,48 @@ import java.util.UUID;
 public class OrderService {
 
     private final OrderRepository orders;
+    private final CheckoutIdempotencyRepository idempotency;
     private final CartClient cart;
     private final CatalogClient catalog;
     private final InventoryClient inventory;
     private final String internalApiKey;
 
-    public OrderService(OrderRepository orders, CartClient cart, CatalogClient catalog,
-                        InventoryClient inventory,
+    public OrderService(OrderRepository orders, CheckoutIdempotencyRepository idempotency,
+                        CartClient cart, CatalogClient catalog, InventoryClient inventory,
                         @Value("${internal.api-key}") String internalApiKey) {
         this.orders = orders;
+        this.idempotency = idempotency;
         this.cart = cart;
         this.catalog = catalog;
         this.inventory = inventory;
         this.internalApiKey = internalApiKey;
     }
 
-    public Order checkout(String buyerEmail, String authorization) {
+    public record CheckoutResult(Order order, boolean replayed) {
+    }
+
+    public record OrderPage(List<Order> items, long total, int page, int size) {
+    }
+
+    /**
+     * Crea la orden a partir del carrito. Con Idempotency-Key, el mismo
+     * comprador que reintenta obtiene la orden original en lugar de una nueva.
+     * El carrito se vacía al final del checkout.
+     */
+    public synchronized CheckoutResult checkout(String buyerEmail, String authorization,
+                                                String idempotencyKey) {
+        String key = normalizeKey(idempotencyKey);
+        if (key != null) {
+            CheckoutIdempotency previous = idempotency
+                    .findByBuyerEmailAndIdempotencyKey(buyerEmail, key)
+                    .orElse(null);
+            if (previous != null) {
+                Order existing = find(previous.getOrderId());
+                cart.clear(authorization);
+                return new CheckoutResult(existing, true);
+            }
+        }
+
         CartSnapshot snapshot = cart.ownCart(authorization);
         if (snapshot == null || snapshot.items().isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "el carrito está vacío");
@@ -96,11 +126,39 @@ public class OrderService {
         bySeller.forEach((sellerId, sellerItems) ->
                 order.addSubOrder(new SubOrder(UUID.randomUUID().toString(), sellerId,
                         OrderStatus.PENDING_PAYMENT, sellerItems)));
-        return orders.save(order);
+        Order saved = orders.save(order);
+        if (key != null) {
+            idempotency.save(new CheckoutIdempotency(buyerEmail, key, saved.getId(),
+                    Instant.now()));
+        }
+        cart.clear(authorization);
+        return new CheckoutResult(saved, false);
     }
 
-    public List<Order> history(String buyerEmail) {
-        return orders.findByBuyerEmailOrderByCreatedAtDesc(buyerEmail);
+    public OrderPage history(String buyerEmail, int page, int size) {
+        if (page < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "page debe ser mayor o igual a 0");
+        }
+        if (size < 1 || size > 100) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "size debe estar entre 1 y 100");
+        }
+        Page<Order> result = orders.findByBuyerEmailOrderByCreatedAtDesc(buyerEmail,
+                PageRequest.of(page, size));
+        return new OrderPage(result.getContent(), result.getTotalElements(), page, size);
+    }
+
+    private String normalizeKey(String idempotencyKey) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            return null;
+        }
+        String key = idempotencyKey.trim();
+        if (key.length() > 100) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Idempotency-Key no puede superar los 100 caracteres");
+        }
+        return key;
     }
 
     public Order detail(String buyerEmail, String id) {

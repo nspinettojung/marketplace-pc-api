@@ -1,10 +1,12 @@
 package com.marketplace.payment.gateway;
 
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
+import java.time.Duration;
 
 /**
  * Integración real con la API de preferencias de Mercado Pago.
@@ -16,9 +18,13 @@ public class HttpMercadoPagoGateway implements MercadoPagoGateway {
     private final String notificationUrl;
 
     public HttpMercadoPagoGateway(String accessToken, String notificationUrl) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(Duration.ofSeconds(2));
+        factory.setReadTimeout(Duration.ofSeconds(5));
         this.http = RestClient.builder()
                 .baseUrl("https://api.mercadopago.com")
                 .defaultHeader("Authorization", "Bearer " + accessToken)
+                .requestFactory(factory)
                 .build();
         this.notificationUrl = notificationUrl;
     }
