@@ -7,6 +7,9 @@ INSERT INTO products (id, name, category) VALUES ('mobo-344', 'ASUS B650M', 'MOT
 INSERT INTO products (id, name, category) VALUES ('mobo-345', 'ASUS B650E', 'MOTHERBOARD');
 INSERT INTO products (id, name, category) VALUES ('mobo-346', 'ASUS A620M', 'MOTHERBOARD');
 INSERT INTO products (id, name, category) VALUES ('gpu-201', 'RTX 5070', 'GPU');
+INSERT INTO products (id, name, category) VALUES ('gpu-202', 'RTX 5080', 'GPU');
+INSERT INTO products (id, name, category) VALUES ('psu-501', 'Fuente 650W 80+ Gold', 'PSU');
+INSERT INTO products (id, name, category) VALUES ('psu-502', 'Fuente 450W 80+ Bronze', 'PSU');
 INSERT INTO products (id, name, category) VALUES ('ram-301', 'Kingston Fury DDR5 32GB', 'RAM');
 INSERT INTO products (id, name, category) VALUES ('ram-302', 'Corsair Vengeance DDR4 16GB', 'RAM');
 INSERT INTO products (id, name, category) VALUES ('ram-303', 'Corsair Vengeance DDR5 16GB', 'RAM');
@@ -14,14 +17,17 @@ INSERT INTO products (id, name, category) VALUES ('ram-304', 'Kingston Fury DDR5
 
 INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('cpu-881', 'socket', 'AM5');
 INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('cpu-881', 'series', 'Ryzen 9000');
+INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('cpu-881', 'tdp_w', '120');
 INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('cpu-881', 'memory_type', 'DDR5');
 INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('cpu-881', 'brand', 'AMD');
 INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('cpu-882', 'socket', 'AM5');
 INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('cpu-882', 'series', 'Ryzen 7000');
+INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('cpu-882', 'tdp_w', '65');
 INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('cpu-882', 'memory_type', 'DDR5');
 INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('cpu-882', 'brand', 'AMD');
 INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('cpu-883', 'socket', 'LGA1700');
 INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('cpu-883', 'series', 'Core 14000');
+INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('cpu-883', 'tdp_w', '253');
 INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('cpu-883', 'memory_type', 'DDR5');
 INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('cpu-883', 'brand', 'Intel');
 
@@ -82,7 +88,21 @@ INSERT INTO product_specifications (product_id, attribute_name, attribute_value)
 
 INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('gpu-201', 'memory_type', 'GDDR7');
 INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('gpu-201', 'form_factor', 'ATX');
+INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('gpu-201', 'tdp_w', '250');
 INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('gpu-201', 'brand', 'NVIDIA');
+
+INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('gpu-202', 'memory_type', 'GDDR7');
+INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('gpu-202', 'form_factor', 'ATX');
+INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('gpu-202', 'tdp_w', '320');
+INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('gpu-202', 'brand', 'NVIDIA');
+
+INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('psu-501', 'wattage', '650');
+INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('psu-501', 'efficiency', '80+ Gold');
+INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('psu-501', 'brand', 'Corsair');
+
+INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('psu-502', 'wattage', '450');
+INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('psu-502', 'efficiency', '80+ Bronze');
+INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('psu-502', 'brand', 'Thermaltake');
 
 INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('ram-301', 'memory_type', 'DDR5');
 INSERT INTO product_specifications (product_id, attribute_name, attribute_value) VALUES ('ram-301', 'modules', '2');
@@ -121,3 +141,6 @@ INSERT INTO product_offers (product_id, id, seller_id, published, active, price_
 INSERT INTO product_offers (product_id, id, seller_id, published, active, price_ars, stock) VALUES ('ram-302', 'offer-11', 'seller-1', TRUE, TRUE, 90000, 5);
 INSERT INTO product_offers (product_id, id, seller_id, published, active, price_ars, stock) VALUES ('ram-303', 'offer-12', 'seller-1', TRUE, TRUE, 110000, 6);
 INSERT INTO product_offers (product_id, id, seller_id, published, active, price_ars, stock) VALUES ('ram-304', 'offer-13', 'seller-1', TRUE, TRUE, 450000, 2);
+INSERT INTO product_offers (product_id, id, seller_id, published, active, price_ars, stock) VALUES ('gpu-202', 'offer-14', 'seller-2', TRUE, TRUE, 1500000, 1);
+INSERT INTO product_offers (product_id, id, seller_id, published, active, price_ars, stock) VALUES ('psu-501', 'offer-15', 'seller-1', TRUE, TRUE, 180000, 3);
+INSERT INTO product_offers (product_id, id, seller_id, published, active, price_ars, stock) VALUES ('psu-502', 'offer-16', 'seller-1', TRUE, TRUE, 110000, 4);

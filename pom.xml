@@ -18,6 +18,7 @@
         <module>inventory-service</module>
         <module>seller-service</module>
         <module>compatibility-service</module>
+        <module>builder-service</module>
     </modules>
 
     <properties>
