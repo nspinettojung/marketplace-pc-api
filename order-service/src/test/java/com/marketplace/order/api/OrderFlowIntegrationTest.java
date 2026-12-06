@@ -8,7 +8,10 @@ import com.marketplace.order.catalog.OfferSnapshot;
 import com.marketplace.order.inventory.InventoryClient;
 import com.marketplace.order.inventory.ReservationConflictException;
 import com.marketplace.order.inventory.ReservationItem;
+import com.marketplace.order.model.Order;
+import com.marketplace.order.model.OrderItem;
 import com.marketplace.order.model.OrderStatus;
+import com.marketplace.order.model.SubOrder;
 import com.marketplace.order.repository.CheckoutIdempotencyRepository;
 import com.marketplace.order.repository.OrderRepository;
 import io.jsonwebtoken.Jwts;
@@ -36,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -669,6 +673,23 @@ class OrderFlowIntegrationTest {
     }
 
     @Test
+    void reportsOrdersWithinRangeForInternalClient() {
+        Instant base = Instant.parse("2026-01-10T12:00:00Z");
+        orders.save(orderWith("order-in", base, OrderStatus.PAID));
+        orders.save(orderWith("order-out", base.plusSeconds(60L * 60 * 24 * 40), OrderStatus.PAID));
+
+        RawResponse response = getReport(base.minusSeconds(3600), base.plusSeconds(3600),
+                internalApiKey);
+
+        assertEquals(200, response.status());
+        assertTrue(response.body().contains("\"id\":\"order-in\""));
+        assertFalse(response.body().contains("\"id\":\"order-out\""));
+        assertEquals(401, getReport(base.minusSeconds(3600), base.plusSeconds(3600),
+                "otra-clave").status());
+        assertEquals(400, getReport(base.plusSeconds(3600), base, internalApiKey).status());
+    }
+
+    @Test
     void updatesGlobalOrderOnlyWhenAllSubOrdersAreDelivered() {
         cart.set(new CartSnapshot("cart-1", List.of(
                 item("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 1),
@@ -707,6 +728,27 @@ class OrderFlowIntegrationTest {
         }
         return spec.exchange((request, response) -> new RawResponse(response.getStatusCode().value(),
                 new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)));
+    }
+
+    private RawResponse getReport(Instant from, Instant to, String apiKey) {
+        var spec = http.get()
+                .uri(uri -> uri.path("/api/v1/orders/internal/report")
+                        .queryParam("from", from.toString())
+                        .queryParam("to", to.toString())
+                        .build());
+        if (apiKey != null) {
+            spec = spec.header("X-Internal-Api-Key", apiKey);
+        }
+        return spec.exchange((request, response) -> new RawResponse(response.getStatusCode().value(),
+                new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)));
+    }
+
+    private Order orderWith(String id, Instant createdAt, OrderStatus status) {
+        Order order = new Order(id, "ana@example.com", createdAt, status);
+        order.addSubOrder(new SubOrder(id + "-sub", "seller-1", status,
+                List.of(new OrderItem("offer-1", "cpu-1", "Ryzen 5 7600",
+                        new BigDecimal("100000"), 1))));
+        return order;
     }
 
     private RawResponse getInternal(String path, String id, String apiKey) {

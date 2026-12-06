@@ -1,0 +1,49 @@
+package com.marketplace.backoffice.order;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+
+@Component
+public class HttpOrderClient implements OrderClient {
+
+    private final RestClient http;
+    private final String internalApiKey;
+
+    public HttpOrderClient(@Value("${order.base-url}") String baseUrl,
+                           @Value("${internal.api-key}") String internalApiKey,
+                           @Value("${http.connect-timeout:2s}") Duration connectTimeout,
+                           @Value("${http.read-timeout:5s}") Duration readTimeout) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(connectTimeout);
+        factory.setReadTimeout(readTimeout);
+        this.http = RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
+        this.internalApiKey = internalApiKey;
+    }
+
+    @Override
+    public List<OrderSnapshot> report(Instant from, Instant to) {
+        try {
+            OrderSnapshot[] body = http.get()
+                    .uri(uri -> uri.path("/api/v1/orders/internal/report")
+                            .queryParam("from", from.toString())
+                            .queryParam("to", to.toString())
+                            .build())
+                    .header("X-Internal-Api-Key", internalApiKey)
+                    .retrieve()
+                    .body(OrderSnapshot[].class);
+            return body == null ? List.of() : List.of(body);
+        } catch (RestClientException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                    "el servicio de órdenes no está disponible");
+        }
+    }
+}

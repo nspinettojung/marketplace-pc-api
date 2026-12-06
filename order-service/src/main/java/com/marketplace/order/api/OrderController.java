@@ -4,6 +4,7 @@ import com.marketplace.order.model.Order;
 import com.marketplace.order.model.OrderItem;
 import com.marketplace.order.model.SubOrder;
 import com.marketplace.order.service.OrderService;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -102,6 +103,14 @@ public class OrderController {
             @PathVariable("id") String id,
             @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey) {
         return toResponse(orders.internal(id, apiKey));
+    }
+
+    @GetMapping("/internal/report")
+    public List<OrderResponse> report(
+            @RequestParam(name = "from") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
+            @RequestParam(name = "to") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to,
+            @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey) {
+        return orders.report(from, to, apiKey).stream().map(this::toResponse).toList();
     }
 
     @GetMapping("/sub-orders/{id}")

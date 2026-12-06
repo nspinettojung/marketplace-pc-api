@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -53,6 +54,13 @@ public class SellerController {
     @GetMapping("/me")
     public SellerResponse me(Authentication authentication) {
         return toResponse(sellers.me(authentication.getName()));
+    }
+
+    @GetMapping("/internal")
+    public List<SellerResponse> internalBatch(
+            @RequestParam(name = "ids") String ids,
+            @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey) {
+        return sellers.internalBatch(ids, apiKey).stream().map(this::toResponse).toList();
     }
 
     @GetMapping("/internal/{id}")

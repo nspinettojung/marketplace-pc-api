@@ -22,6 +22,7 @@
         <module>shipping-service</module>
         <module>review-service</module>
         <module>invoicing-service</module>
+        <module>backoffice-service</module>
     </modules>
 
     <properties>

@@ -25,6 +25,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -122,6 +123,34 @@ public class InvoiceService {
         Page<Invoice> result = invoices.findBySellerIdOrderByIssuedAtDesc(seller.id(),
                 PageRequest.of(page, size));
         return new InvoicePage(result.getContent(), result.getTotalElements(), page, size);
+    }
+
+    /**
+     * Comprobantes emitidos dentro de un rango para los reportes del backoffice.
+     * El tipo es opcional (SALE o COMMISSION).
+     */
+    @Transactional(readOnly = true)
+    public List<Invoice> report(Instant from, Instant to, String type, String apiKey) {
+        requireInternalKey(apiKey);
+        if (from == null || to == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "from y to son obligatorios");
+        }
+        if (from.isAfter(to)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "from no puede ser posterior a to");
+        }
+        if (type == null || type.isBlank()) {
+            return invoices.findByIssuedAtBetweenOrderByIssuedAtAsc(from, to);
+        }
+        InvoiceType parsed;
+        try {
+            parsed = InvoiceType.valueOf(type.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "type inválido: " + type);
+        }
+        return invoices.findByTypeAndIssuedAtBetweenOrderByIssuedAtAsc(parsed, from, to);
     }
 
     @Transactional(readOnly = true)

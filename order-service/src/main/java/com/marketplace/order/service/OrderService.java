@@ -223,6 +223,22 @@ public class OrderService {
     }
 
     /**
+     * Órdenes creadas dentro de un rango, para los reportes del backoffice.
+     */
+    public List<Order> report(Instant from, Instant to, String apiKey) {
+        requireInternalKey(apiKey);
+        if (from == null || to == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "from y to son obligatorios");
+        }
+        if (from.isAfter(to)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "from no puede ser posterior a to");
+        }
+        return orders.findByCreatedAtBetweenOrderByCreatedAtAsc(from, to);
+    }
+
+    /**
      * Verificación interna para review-service: indica si el comprador tiene
      * una suborden entregada que contenga el producto.
      */

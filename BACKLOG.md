@@ -19,7 +19,7 @@ Las historias 1 a 4 son las acordadas en la conversación. Las 5 a 14 están **r
 | 11 | Envíos: cotización, etiquetas y tracking | shipping-service | ✅ |
 | 12 | Reseñas y calificaciones con compra verificada | review-service | ✅ |
 | 13 | Facturación electrónica y comisión del marketplace | invoicing-service | ✅ |
-| 14 | Backoffice: reportes de GMV, órdenes y comisiones | backoffice-service | ⬜ |
+| 14 | Backoffice: reportes de GMV, órdenes y comisiones | backoffice-service | ✅ |
 
 ## Deuda técnica saldada
 

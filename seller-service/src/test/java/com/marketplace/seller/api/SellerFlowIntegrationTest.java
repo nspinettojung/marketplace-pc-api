@@ -210,6 +210,22 @@ class SellerFlowIntegrationTest {
     }
 
     @Test
+    void listsSellerFiscalDataInBatchInternally() {
+        String first = sellerId(createSeller("ana@example.com", "Ana SA", "20123456789"));
+        String second = sellerId(createSeller("bruno@example.com", "Bruno SRL", "20987654321"));
+
+        RawResponse response = getInternal(
+                "/api/v1/sellers/internal?ids=" + first + "," + second + ",no-existe", KEY);
+
+        assertEquals(200, response.status());
+        assertTrue(response.body().contains("\"legalName\":\"Ana SA\""));
+        assertTrue(response.body().contains("\"legalName\":\"Bruno SRL\""));
+        assertEquals(401, getInternal("/api/v1/sellers/internal?ids=" + first, null).status());
+        assertEquals(401, getInternal("/api/v1/sellers/internal?ids=" + first, "otra-clave").status());
+        assertEquals(400, getInternal("/api/v1/sellers/internal?ids=", KEY).status());
+    }
+
+    @Test
     void doesNotPublishOfferWhilePending() {
         createSeller("ana@example.com", "Ana SA", "20123456789");
 

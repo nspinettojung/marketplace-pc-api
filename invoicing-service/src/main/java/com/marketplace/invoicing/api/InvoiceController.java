@@ -4,6 +4,7 @@ import com.marketplace.invoicing.model.Invoice;
 import com.marketplace.invoicing.model.InvoiceLine;
 import com.marketplace.invoicing.service.InvoicePdfService;
 import com.marketplace.invoicing.service.InvoiceService;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -71,6 +72,17 @@ public class InvoiceController {
     public List<InvoiceResponse> byOrder(Authentication authentication,
                                          @PathVariable("orderId") String orderId) {
         return invoices.buyerInvoices(authentication.getName(), orderId).stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    @GetMapping("/internal/report")
+    public List<InvoiceResponse> report(
+            @RequestParam(name = "from") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
+            @RequestParam(name = "to") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to,
+            @RequestParam(name = "type", required = false) String type,
+            @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey) {
+        return invoices.report(from, to, type, apiKey).stream()
                 .map(this::toResponse)
                 .toList();
     }

@@ -291,6 +291,31 @@ class InvoiceFlowIntegrationTest {
     }
 
     @Test
+    void reportsInvoicesWithinRangeForInternalClient() {
+        issue(ORDER_ID, PAYMENT_ID, KEY);
+        Instant from = Instant.now().minusSeconds(3600);
+        Instant to = Instant.now().plusSeconds(3600);
+
+        RawResponse commissions = getReport(from, to, "COMMISSION", KEY);
+        assertEquals(200, commissions.status());
+        assertTrue(commissions.body().contains("\"type\":\"COMMISSION\""));
+        assertFalse(commissions.body().contains("\"type\":\"SALE\""));
+
+        RawResponse all = getReport(from, to, null, KEY);
+        assertEquals(200, all.status());
+        assertTrue(all.body().contains("\"type\":\"SALE\""));
+        assertTrue(all.body().contains("\"type\":\"COMMISSION\""));
+
+        RawResponse empty = getReport(from.minusSeconds(7200), from.minusSeconds(3600), null, KEY);
+        assertEquals(200, empty.status());
+        assertEquals("[]", empty.body());
+
+        assertEquals(401, getReport(from, to, null, "otra-clave").status());
+        assertEquals(400, getReport(from, to, "OTRO", KEY).status());
+        assertEquals(400, getReport(to, from, null, KEY).status());
+    }
+
+    @Test
     void requiresAuthenticationWithUniformBody() {
         RawResponse page = get("/api/v1/invoices/me", null);
         assertEquals(401, page.status());
@@ -313,8 +338,7 @@ class InvoiceFlowIntegrationTest {
                 .getBody();
     }
 
-    private RawResponse postIssue(String orderId, String paymentId, String key) {
-        var spec = http.post().uri("/api/v1/invoices/internal/issue");
+    private RawResponse postIssue(String orderId, String paymentId, String key) {        var spec = http.post().uri("/api/v1/invoices/internal/issue");
         if (key != null) {
             spec = spec.header("X-Internal-Api-Key", key);
         }
@@ -387,6 +411,24 @@ class InvoiceFlowIntegrationTest {
                 .header("Authorization", "Bearer " + token(email))
                 .exchange((request, response) -> new RawResponse(response.getStatusCode().value(),
                         new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)));
+    }
+
+    private RawResponse getReport(Instant from, Instant to, String type, String key) {
+        var spec = http.get()
+                .uri(uri -> {
+                    uri.path("/api/v1/invoices/internal/report")
+                            .queryParam("from", from.toString())
+                            .queryParam("to", to.toString());
+                    if (type != null) {
+                        uri.queryParam("type", type);
+                    }
+                    return uri.build();
+                });
+        if (key != null) {
+            spec = spec.header("X-Internal-Api-Key", key);
+        }
+        return spec.exchange((request, response) -> new RawResponse(response.getStatusCode().value(),
+                new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)));
     }
 
     private RawResponse get(String path, String email) {

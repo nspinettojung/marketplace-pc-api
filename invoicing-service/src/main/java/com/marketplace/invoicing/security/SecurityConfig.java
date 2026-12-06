@@ -23,6 +23,8 @@ public class SecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         // Emisión interna desde payment-service, protegida por clave interna.
                         .requestMatchers(HttpMethod.POST, "/api/v1/invoices/internal/issue").permitAll()
+                        // Reportes internos para backoffice.
+                        .requestMatchers(HttpMethod.GET, "/api/v1/invoices/internal/**").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(ex -> ex.authenticationEntryPoint((request, response, exception) -> {
                     response.setStatus(HttpStatus.UNAUTHORIZED.value());

@@ -14,6 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 
@@ -64,6 +65,23 @@ public class SellerService {
     public Seller internal(String sellerId, String apiKey) {
         requireKey(apiKey);
         return find(sellerId);
+    }
+
+    /**
+     * Consulta interna en lote para reportes; devuelve solo los vendedores que
+     * existen y omite los ids desconocidos.
+     */
+    public List<Seller> internalBatch(String ids, String apiKey) {
+        requireKey(apiKey);
+        List<String> parsed = Arrays.stream(ids == null ? new String[0] : ids.split(","))
+                .map(String::trim)
+                .filter(id -> !id.isEmpty())
+                .distinct()
+                .toList();
+        if (parsed.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ids es obligatorio");
+        }
+        return sellers.findAllById(parsed);
     }
 
     @Transactional
