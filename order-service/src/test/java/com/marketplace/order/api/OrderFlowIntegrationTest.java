@@ -607,6 +607,52 @@ class OrderFlowIntegrationTest {
     }
 
     @Test
+    void verifiesDeliveredPurchaseForInternalClient() {
+        OrderController.OrderResponse order = createSingleSellerOrder();
+        assertNotNull(order);
+        postInternal("/api/v1/orders/{id}/payment", order.id(), internalApiKey);
+        String subOrderId = subOrderOf(order, "seller-1").id();
+        patchSubOrderStatus(subOrderId, "PREPARING", internalApiKey);
+        patchSubOrderStatus(subOrderId, "SHIPPED", internalApiKey);
+        patchSubOrderStatus(subOrderId, "DELIVERED", internalApiKey);
+
+        RawResponse response = getVerifiedPurchase("ana@example.com", "cpu-1", internalApiKey);
+
+        assertEquals(200, response.status());
+        assertTrue(response.body().contains("\"verified\":true"));
+        assertTrue(response.body().contains("\"orderId\":\"" + order.id() + "\""));
+        assertTrue(response.body().contains("\"subOrderId\":\"" + subOrderId + "\""));
+    }
+
+    @Test
+    void doesNotVerifyUndeliveredOrDifferentProduct() {
+        OrderController.OrderResponse order = createSingleSellerOrder();
+        assertNotNull(order);
+        postInternal("/api/v1/orders/{id}/payment", order.id(), internalApiKey);
+
+        RawResponse pending = getVerifiedPurchase("ana@example.com", "cpu-1", internalApiKey);
+        assertEquals(200, pending.status());
+        assertTrue(pending.body().contains("\"verified\":false"));
+
+        String subOrderId = subOrderOf(order, "seller-1").id();
+        patchSubOrderStatus(subOrderId, "PREPARING", internalApiKey);
+        patchSubOrderStatus(subOrderId, "SHIPPED", internalApiKey);
+        patchSubOrderStatus(subOrderId, "DELIVERED", internalApiKey);
+
+        RawResponse wrongProduct = getVerifiedPurchase("ana@example.com", "cpu-999", internalApiKey);
+        assertTrue(wrongProduct.body().contains("\"verified\":false"));
+
+        RawResponse wrongBuyer = getVerifiedPurchase("otro@example.com", "cpu-1", internalApiKey);
+        assertTrue(wrongBuyer.body().contains("\"verified\":false"));
+    }
+
+    @Test
+    void rejectsVerifiedPurchaseWithInvalidKey() {
+        assertEquals(401, getVerifiedPurchase("ana@example.com", "cpu-1", "otra-clave").status());
+        assertEquals(401, getVerifiedPurchase("ana@example.com", "cpu-1", null).status());
+    }
+
+    @Test
     void updatesGlobalOrderOnlyWhenAllSubOrdersAreDelivered() {
         cart.set(new CartSnapshot("cart-1", List.of(
                 item("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 1),
@@ -649,6 +695,17 @@ class OrderFlowIntegrationTest {
 
     private RawResponse getInternal(String path, String id, String apiKey) {
         var spec = http.get().uri(path, id);
+        if (apiKey != null) {
+            spec = spec.header("X-Internal-Api-Key", apiKey);
+        }
+        return spec.exchange((request, response) -> new RawResponse(response.getStatusCode().value(),
+                new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)));
+    }
+
+    private RawResponse getVerifiedPurchase(String buyerEmail, String productId, String apiKey) {
+        var spec = http.get()
+                .uri("/api/v1/orders/internal/verified-purchase?buyerEmail={buyerEmail}&productId={productId}",
+                        buyerEmail, productId);
         if (apiKey != null) {
             spec = spec.header("X-Internal-Api-Key", apiKey);
         }

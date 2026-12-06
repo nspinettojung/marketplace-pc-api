@@ -20,6 +20,7 @@
         <module>compatibility-service</module>
         <module>builder-service</module>
         <module>shipping-service</module>
+        <module>review-service</module>
     </modules>
 
     <properties>

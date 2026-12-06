@@ -210,6 +210,36 @@ public class OrderService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "orden no encontrada"));
     }
 
+    public record VerifiedPurchase(boolean verified, String orderId, String subOrderId) {
+    }
+
+    /**
+     * Verificación interna para review-service: indica si el comprador tiene
+     * una suborden entregada que contenga el producto.
+     */
+    public VerifiedPurchase verifiedPurchase(String buyerEmail, String productId, String apiKey) {
+        requireInternalKey(apiKey);
+        if (buyerEmail == null || buyerEmail.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "buyerEmail es obligatorio");
+        }
+        if (productId == null || productId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "productId es obligatorio");
+        }
+        for (Order order : orders.findByBuyerEmail(buyerEmail.trim())) {
+            for (SubOrder subOrder : order.getSubOrders()) {
+                if (subOrder.getStatus() != OrderStatus.DELIVERED) {
+                    continue;
+                }
+                boolean contains = subOrder.getItems().stream()
+                        .anyMatch(item -> productId.trim().equals(item.getProductId()));
+                if (contains) {
+                    return new VerifiedPurchase(true, order.getId(), subOrder.getId());
+                }
+            }
+        }
+        return new VerifiedPurchase(false, null, null);
+    }
+
     public record SubOrderDetail(String id, String orderId, String buyerEmail, String sellerId,
                                  String status) {
     }

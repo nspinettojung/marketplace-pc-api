@@ -25,7 +25,9 @@ public class SecurityConfig {
                         // Callback interno que usa payment-service; se protege con X-Internal-Api-Key.
                         .requestMatchers(HttpMethod.POST, "/api/v1/orders/*/payment").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/orders/*/cancel").permitAll()
-                        // Endpoints internos que usa shipping-service; se protegen con clave interna.
+                        // Endpoints internos que usan shipping-service y review-service; se
+                        // protegen con clave interna.
+                        .requestMatchers(HttpMethod.GET, "/api/v1/orders/internal/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/orders/sub-orders/*").permitAll()
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/orders/sub-orders/*/status").permitAll()
                         .anyRequest().authenticated())

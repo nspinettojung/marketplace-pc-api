@@ -89,6 +89,14 @@ public class OrderController {
     public record SubOrderStatusRequest(String status) {
     }
 
+    @GetMapping("/internal/verified-purchase")
+    public OrderService.VerifiedPurchase verifiedPurchase(
+            @RequestParam(name = "buyerEmail") String buyerEmail,
+            @RequestParam(name = "productId") String productId,
+            @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey) {
+        return orders.verifiedPurchase(buyerEmail, productId, apiKey);
+    }
+
     @GetMapping("/sub-orders/{id}")
     public OrderService.SubOrderDetail subOrder(
             @PathVariable("id") String id,
