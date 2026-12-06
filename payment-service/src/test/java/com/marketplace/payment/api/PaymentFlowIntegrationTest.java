@@ -2,6 +2,7 @@ package com.marketplace.payment.api;
 
 import com.marketplace.payment.gateway.MercadoPagoGateway;
 import com.marketplace.payment.inventory.InventoryClient;
+import com.marketplace.payment.invoicing.InvoicingClient;
 import com.marketplace.payment.model.PaymentStatus;
 import com.marketplace.payment.order.OrderClient;
 import com.marketplace.payment.order.OrderSnapshot;
@@ -20,6 +21,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 
 import javax.crypto.SecretKey;
 import java.math.BigDecimal;
@@ -46,6 +48,7 @@ class PaymentFlowIntegrationTest {
     @Autowired FakeOrder orders;
     @Autowired FakeGateway gateway;
     @Autowired FakeInventory inventory;
+    @Autowired FakeInvoicing invoicing;
     @Autowired PaymentRepository payments;
     @Autowired WebhookEventRepository events;
 
@@ -70,6 +73,12 @@ class PaymentFlowIntegrationTest {
         @Primary
         FakeInventory inventoryClient() {
             return new FakeInventory();
+        }
+
+        @Bean
+        @Primary
+        FakeInvoicing invoicingClient() {
+            return new FakeInvoicing();
         }
     }
 
@@ -126,6 +135,32 @@ class PaymentFlowIntegrationTest {
         }
     }
 
+    static class FakeInvoicing implements InvoicingClient {
+
+        record Call(String orderId, String paymentId) {
+        }
+
+        private final List<Call> calls = new ArrayList<>();
+        private RuntimeException failure;
+
+        @Override
+        public void issue(String orderId, String paymentId) {
+            if (failure != null) {
+                throw failure;
+            }
+            calls.add(new Call(orderId, paymentId));
+        }
+
+        void failWith(RuntimeException failure) {
+            this.failure = failure;
+        }
+
+        void reset() {
+            calls.clear();
+            failure = null;
+        }
+    }
+
     static class FakeGateway implements MercadoPagoGateway {
 
         private final List<String> paymentIds = new ArrayList<>();
@@ -148,6 +183,7 @@ class PaymentFlowIntegrationTest {
         orders.reset();
         gateway.reset();
         inventory.reset();
+        invoicing.reset();
         payments.deleteAll();
         events.deleteAll();
     }
@@ -361,6 +397,7 @@ class PaymentFlowIntegrationTest {
         assertEquals(1, events.count());
         assertEquals(List.of("order-12"), orders.paidOrders);
         assertEquals(List.of("order-12"), inventory.confirmed);
+        assertEquals(List.of(new FakeInvoicing.Call("order-12", payment.id())), invoicing.calls);
     }
 
     @Test
@@ -414,6 +451,24 @@ class PaymentFlowIntegrationTest {
                 payments.findById(payment.id()).orElseThrow().getStatus());
         assertEquals(List.of("order-8"), orders.paidOrders);
         assertEquals(List.of("order-8"), inventory.confirmed);
+        assertEquals(List.of(new FakeInvoicing.Call("order-8", payment.id())), invoicing.calls);
+    }
+
+    @Test
+    void approvesPaymentEvenIfInvoicingFails() {
+        PaymentController.PaymentResponse payment = createTransfer("order-15", "ana@example.com");
+        String ts = "1760000000";
+        invoicing.failWith(new RestClientException("invoicing caído"));
+
+        RawResponse response = postWebhook(
+                signature(payment.id(), "req-1", ts), "req-1",
+                new PaymentController.WebhookRequest("evt-15", payment.id(), "approved"));
+
+        assertEquals(200, response.status());
+        assertEquals(PaymentStatus.APPROVED,
+                payments.findById(payment.id()).orElseThrow().getStatus());
+        assertEquals(List.of("order-15"), orders.paidOrders);
+        assertEquals(List.of("order-15"), inventory.confirmed);
     }
 
     private PaymentController.PaymentResponse createTransfer(String orderId, String email) {

@@ -24,6 +24,8 @@ public class SecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         // Aprobación desde el backoffice; se protege con X-Internal-Api-Key.
                         .requestMatchers(HttpMethod.POST, "/api/v1/sellers/*/approve").permitAll()
+                        // Consulta interna de datos fiscales para facturación.
+                        .requestMatchers(HttpMethod.GET, "/api/v1/sellers/internal/*").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(ex -> ex.authenticationEntryPoint((request, response, exception) -> {
                     response.setStatus(HttpStatus.UNAUTHORIZED.value());

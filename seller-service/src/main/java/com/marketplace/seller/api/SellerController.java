@@ -55,6 +55,13 @@ public class SellerController {
         return toResponse(sellers.me(authentication.getName()));
     }
 
+    @GetMapping("/internal/{id}")
+    public SellerResponse internal(
+            @PathVariable("id") String id,
+            @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey) {
+        return toResponse(sellers.internal(id, apiKey));
+    }
+
     @PostMapping("/{id}/approve")
     public SellerResponse approve(
             @PathVariable("id") String id,

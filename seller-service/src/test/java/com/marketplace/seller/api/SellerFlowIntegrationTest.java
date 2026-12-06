@@ -196,6 +196,20 @@ class SellerFlowIntegrationTest {
     }
 
     @Test
+    void getsSellerFiscalDataInternallyWithValidKey() {
+        String sellerId = sellerId(createSeller("ana@example.com", "Ana SA", "20123456789"));
+
+        RawResponse response = getInternal("/api/v1/sellers/internal/" + sellerId, KEY);
+
+        assertEquals(200, response.status());
+        assertTrue(response.body().contains("\"legalName\":\"Ana SA\""));
+        assertTrue(response.body().contains("\"cuit\":\"20123456789\""));
+        assertEquals(401, getInternal("/api/v1/sellers/internal/" + sellerId, null).status());
+        assertEquals(401, getInternal("/api/v1/sellers/internal/" + sellerId, "otra-clave").status());
+        assertEquals(404, getInternal("/api/v1/sellers/internal/no-existe", KEY).status());
+    }
+
+    @Test
     void doesNotPublishOfferWhilePending() {
         createSeller("ana@example.com", "Ana SA", "20123456789");
 
@@ -342,6 +356,10 @@ class SellerFlowIntegrationTest {
 
     private RawResponse get(String path, String token) {
         return raw("GET", path, token, null);
+    }
+
+    private RawResponse getInternal(String path, String key) {
+        return raw("GET", path, null, null, key == null ? null : Map.of("X-Internal-Api-Key", key));
     }
 
     private RawResponse post(String path, String pathVariable, String token, String key, String body) {

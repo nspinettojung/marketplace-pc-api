@@ -21,6 +21,7 @@
         <module>builder-service</module>
         <module>shipping-service</module>
         <module>review-service</module>
+        <module>invoicing-service</module>
     </modules>
 
     <properties>

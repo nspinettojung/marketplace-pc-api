@@ -1,0 +1,75 @@
+package com.marketplace.invoicing.seller;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.Duration;
+
+@Component
+public class HttpSellerClient implements SellerClient {
+
+    private final RestClient http;
+    private final String internalApiKey;
+
+    public HttpSellerClient(@Value("${seller.base-url}") String baseUrl,
+                            @Value("${internal.api-key}") String internalApiKey,
+                            @Value("${http.connect-timeout:2s}") Duration connectTimeout,
+                            @Value("${http.read-timeout:5s}") Duration readTimeout) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(connectTimeout);
+        factory.setReadTimeout(readTimeout);
+        this.http = RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
+        this.internalApiKey = internalApiKey;
+    }
+
+    @Override
+    public SellerSnapshot byId(String sellerId) {
+        try {
+            return http.get()
+                    .uri("/api/v1/sellers/internal/{id}", sellerId)
+                    .header("X-Internal-Api-Key", internalApiKey)
+                    .exchange((request, response) -> {
+                        int status = response.getStatusCode().value();
+                        if (status == 200) {
+                            return response.bodyTo(SellerSnapshot.class);
+                        }
+                        if (status == 404) {
+                            return null;
+                        }
+                        throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                                "error consultando el vendedor");
+                    });
+        } catch (RestClientException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                    "el servicio de vendedores no está disponible");
+        }
+    }
+
+    @Override
+    public SellerSnapshot me(String authorization) {
+        try {
+            return http.get()
+                    .uri("/api/v1/sellers/me")
+                    .header("Authorization", authorization)
+                    .exchange((request, response) -> {
+                        int status = response.getStatusCode().value();
+                        if (status == 200) {
+                            return response.bodyTo(SellerSnapshot.class);
+                        }
+                        if (status == 401 || status == 403 || status == 404) {
+                            return null;
+                        }
+                        throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                                "error consultando el vendedor");
+                    });
+        } catch (RestClientException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                    "el servicio de vendedores no está disponible");
+        }
+    }
+}

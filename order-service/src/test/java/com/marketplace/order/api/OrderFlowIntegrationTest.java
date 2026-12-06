@@ -653,6 +653,22 @@ class OrderFlowIntegrationTest {
     }
 
     @Test
+    void returnsFullOrderToInternalClient() {
+        OrderController.OrderResponse order = createSingleSellerOrder();
+        assertNotNull(order);
+
+        RawResponse response = getInternal("/api/v1/orders/internal/{id}", order.id(), internalApiKey);
+
+        assertEquals(200, response.status());
+        assertTrue(response.body().contains("\"buyerEmail\":\"ana@example.com\""));
+        assertTrue(response.body().contains("\"status\":\"PENDING_PAYMENT\""));
+        assertTrue(response.body().contains("\"sellerId\":\"seller-1\""));
+        assertTrue(response.body().contains("\"productId\":\"cpu-1\""));
+        assertEquals(401, getInternal("/api/v1/orders/internal/{id}", order.id(), "otra-clave").status());
+        assertEquals(404, getInternal("/api/v1/orders/internal/{id}", "no-existe", internalApiKey).status());
+    }
+
+    @Test
     void updatesGlobalOrderOnlyWhenAllSubOrdersAreDelivered() {
         cart.set(new CartSnapshot("cart-1", List.of(
                 item("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 1),

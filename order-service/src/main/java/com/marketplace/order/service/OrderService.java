@@ -214,6 +214,15 @@ public class OrderService {
     }
 
     /**
+     * Consulta interna de la orden completa para que invoicing-service emita
+     * los comprobantes sin depender de un token del comprador.
+     */
+    public Order internal(String id, String apiKey) {
+        requireInternalKey(apiKey);
+        return find(id);
+    }
+
+    /**
      * Verificación interna para review-service: indica si el comprador tiene
      * una suborden entregada que contenga el producto.
      */

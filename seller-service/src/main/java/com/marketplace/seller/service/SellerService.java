@@ -57,6 +57,15 @@ public class SellerService {
                         "vendedor no encontrado"));
     }
 
+    /**
+     * Consulta interna para otros servicios (por ejemplo facturación) que
+     * necesitan los datos fiscales del vendedor sin un token del vendedor.
+     */
+    public Seller internal(String sellerId, String apiKey) {
+        requireKey(apiKey);
+        return find(sellerId);
+    }
+
     @Transactional
     public Seller approve(String apiKey, String sellerId) {
         requireKey(apiKey);

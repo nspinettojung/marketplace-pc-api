@@ -97,6 +97,13 @@ public class OrderController {
         return orders.verifiedPurchase(buyerEmail, productId, apiKey);
     }
 
+    @GetMapping("/internal/{id}")
+    public OrderResponse internal(
+            @PathVariable("id") String id,
+            @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey) {
+        return toResponse(orders.internal(id, apiKey));
+    }
+
     @GetMapping("/sub-orders/{id}")
     public OrderService.SubOrderDetail subOrder(
             @PathVariable("id") String id,
