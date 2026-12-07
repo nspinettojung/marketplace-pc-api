@@ -1,5 +1,7 @@
 package com.marketplace.inventory.catalog;
 
+import java.util.List;
+
 public interface CatalogStockClient {
 
     /**
@@ -8,10 +10,15 @@ public interface CatalogStockClient {
     OfferStock offer(String offerId);
 
     /**
-     * Descuenta stock físico. Lanza {@link CatalogStockConflictException} si ya no alcanza.
+     * Descuenta el stock de todos los ítems en una sola operación atómica e
+     * idempotente por operationId. Lanza {@link CatalogStockConflictException}
+     * si alguno ya no alcanza.
      */
-    OfferStock decrease(String offerId, int quantity);
+    void decreaseAll(String operationId, List<StockLine> items);
 
     record OfferStock(String offerId, int stock, boolean available) {
+    }
+
+    record StockLine(String offerId, int quantity) {
     }
 }

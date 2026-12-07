@@ -2,7 +2,9 @@ package com.marketplace.catalog.service;
 
 import com.marketplace.catalog.domain.Offer;
 import com.marketplace.catalog.model.Product;
+import com.marketplace.catalog.model.StockDecrement;
 import com.marketplace.catalog.repository.ProductRepository;
+import com.marketplace.catalog.repository.StockDecrementRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -10,10 +12,14 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -38,12 +44,17 @@ public class CatalogService {
                                 BigDecimal priceArs, int stock, boolean available) {
     }
 
+    public record StockDecrementItem(String offerId, int quantity) {
+    }
+
     private final ProductRepository products;
+    private final StockDecrementRepository decrements;
     private final String internalApiKey;
 
-    public CatalogService(ProductRepository products,
+    public CatalogService(ProductRepository products, StockDecrementRepository decrements,
                           @Value("${internal.api-key}") String internalApiKey) {
         this.products = products;
+        this.decrements = decrements;
         this.internalApiKey = internalApiKey;
     }
 
@@ -108,6 +119,79 @@ public class CatalogService {
         products.save(product);
         return new OfferSnapshot(updated.id(), product.getId(), product.getName(),
                 updated.sellerId(), updated.priceArs(), updated.stock(), updated.isAvailable());
+    }
+
+    /**
+     * Descuento multi-ítem al confirmar una reserva. Es atómico (si un ítem no
+     * alcanza no se aplica ninguno) e idempotente por operationId: reintentar la
+     * misma confirmación no vuelve a descontar lo ya aplicado.
+     */
+    @Transactional
+    public List<OfferSnapshot> decreaseStockBatch(String operationId,
+                                                  List<StockDecrementItem> items,
+                                                  String apiKey) {
+        requireKey(apiKey);
+        validateDecreaseBatch(operationId, items);
+
+        List<PendingDecrement> pending = new ArrayList<>();
+        for (StockDecrementItem item : items) {
+            if (decrements.existsById(ledgerId(operationId, item.offerId()))) {
+                continue;
+            }
+            Product product = findProductByOffer(item.offerId());
+            Offer offer = product.getOffers().stream()
+                    .filter(candidate -> candidate.id().equals(item.offerId()))
+                    .findFirst()
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                            "Oferta no encontrada"));
+            if (offer.stock() < item.quantity()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "stock insuficiente");
+            }
+            pending.add(new PendingDecrement(product, offer, item.quantity()));
+        }
+
+        List<OfferSnapshot> applied = new ArrayList<>();
+        Instant now = Instant.now();
+        for (PendingDecrement entry : pending) {
+            Offer offer = entry.offer();
+            Offer updated = new Offer(offer.id(), offer.sellerId(), offer.published(), offer.active(),
+                    offer.priceArs(), offer.stock() - entry.quantity());
+            entry.product().getOffers().removeIf(candidate -> candidate.id().equals(offer.id()));
+            entry.product().addOffer(updated);
+            products.save(entry.product());
+            decrements.save(new StockDecrement(ledgerId(operationId, offer.id()), operationId,
+                    offer.id(), entry.quantity(), now));
+            applied.add(toSnapshot(entry.product(), updated));
+        }
+        return applied;
+    }
+
+    private record PendingDecrement(Product product, Offer offer, int quantity) {
+    }
+
+    private void validateDecreaseBatch(String operationId, List<StockDecrementItem> items) {
+        if (operationId == null || operationId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "operationId es obligatorio");
+        }
+        if (items == null || items.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "items es obligatorio");
+        }
+        Set<String> offerIds = new HashSet<>();
+        for (StockDecrementItem item : items) {
+            if (item == null || item.offerId() == null || item.offerId().isBlank()
+                    || item.quantity() <= 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "ítem de descuento inválido");
+            }
+            if (!offerIds.add(item.offerId())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "oferta repetida en el descuento");
+            }
+        }
+    }
+
+    private String ledgerId(String operationId, String offerId) {
+        return operationId + ":" + offerId;
     }
 
     /**

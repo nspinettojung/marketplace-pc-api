@@ -5,10 +5,12 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.util.Map;
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 
 @Component
 public class HttpCatalogStockClient implements CatalogStockClient {
@@ -37,21 +39,26 @@ public class HttpCatalogStockClient implements CatalogStockClient {
     }
 
     @Override
-    public OfferStock decrease(String offerId, int quantity) {
-        return http.post()
-                .uri("/api/v1/catalog/offers/{offerId}/stock/decrease", offerId)
-                .header("X-Internal-Api-Key", internalApiKey)
-                .body(Map.of("quantity", quantity))
-                .exchange((request, response) -> {
-                    int status = response.getStatusCode().value();
-                    if (status == 200) {
-                        return response.bodyTo(OfferStock.class);
-                    }
-                    if (status == 409) {
-                        throw new CatalogStockConflictException();
-                    }
-                    throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                            "error descontando stock en catálogo");
-                });
+    public void decreaseAll(String operationId, List<StockLine> items) {
+        try {
+            http.post()
+                    .uri("/api/v1/catalog/offers/stock/decrease")
+                    .header("X-Internal-Api-Key", internalApiKey)
+                    .body(Map.of("operationId", operationId, "items", items))
+                    .exchange((request, response) -> {
+                        int status = response.getStatusCode().value();
+                        if (status == 200) {
+                            return null;
+                        }
+                        if (status == 409) {
+                            throw new CatalogStockConflictException();
+                        }
+                        throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                                "error descontando stock en catálogo");
+                    });
+        } catch (RestClientException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                    "error descontando stock en catálogo");
+        }
     }
 }

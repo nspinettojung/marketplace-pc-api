@@ -14,8 +14,10 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -69,6 +71,8 @@ class InventoryFlowIntegrationTest {
         private final Map<String, Integer> stock = new HashMap<>();
         private final Set<String> unavailable = new HashSet<>();
         private final Map<String, Integer> decreases = new HashMap<>();
+        private final Set<String> appliedOperations = new HashSet<>();
+        private boolean failAfterApplying;
 
         @Override
         public OfferStock offer(String offerId) {
@@ -81,15 +85,31 @@ class InventoryFlowIntegrationTest {
         }
 
         @Override
-        public OfferStock decrease(String offerId, int quantity) {
-            Integer current = stock.get(offerId);
-            if (current == null || current < quantity) {
-                throw new CatalogStockConflictException();
+        public void decreaseAll(String operationId, List<StockLine> items) {
+            if (appliedOperations.contains(operationId)) {
+                return;
             }
-            int updated = current - quantity;
-            stock.put(offerId, updated);
-            decreases.merge(offerId, quantity, Integer::sum);
-            return new OfferStock(offerId, updated, updated > 0);
+            for (StockLine item : items) {
+                Integer current = stock.get(item.offerId());
+                if (current == null || current < item.quantity()) {
+                    throw new CatalogStockConflictException();
+                }
+            }
+            for (StockLine item : items) {
+                int updated = stock.get(item.offerId()) - item.quantity();
+                stock.put(item.offerId(), updated);
+                decreases.merge(item.offerId(), item.quantity(), Integer::sum);
+            }
+            appliedOperations.add(operationId);
+            if (failAfterApplying) {
+                failAfterApplying = false;
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                        "fallo de red simulado");
+            }
+        }
+
+        void failAfterApplyingOnce() {
+            this.failAfterApplying = true;
         }
 
         void set(String offerId, int quantity, boolean available) {
@@ -111,6 +131,8 @@ class InventoryFlowIntegrationTest {
             stock.clear();
             unavailable.clear();
             decreases.clear();
+            appliedOperations.clear();
+            failAfterApplying = false;
         }
     }
 
@@ -257,6 +279,53 @@ class InventoryFlowIntegrationTest {
     }
 
     @Test
+    void confirmDecreasesAllItemsAtomically() {
+        catalog.set("offer-1", 3, true);
+        catalog.set("offer-2", 3, true);
+        assertEquals(201, postRaw("/api/v1/inventory/reservations", KEY,
+                request("order-16", item("offer-1", 2), item("offer-2", 2))).status());
+
+        // el segundo ítem deja de alcanzar antes de confirmar
+        catalog.set("offer-2", 1, true);
+
+        RawResponse confirmed = postRaw(
+                "/api/v1/inventory/reservations/order-16/confirm", KEY, null);
+
+        assertEquals(409, confirmed.status());
+        assertEquals(0, catalog.decreased("offer-1"));
+        assertEquals(0, catalog.decreased("offer-2"));
+        assertEquals(ReservationStatus.ACTIVE,
+                reservations.findById("order-16").orElseThrow().getStatus());
+    }
+
+    @Test
+    void confirmRetryDoesNotDecrementTwiceAfterNetworkFailure() {
+        catalog.set("offer-1", 5, true);
+        catalog.set("offer-2", 5, true);
+        assertEquals(201, postRaw("/api/v1/inventory/reservations", KEY,
+                request("order-17", item("offer-1", 1), item("offer-2", 1))).status());
+        // el catálogo aplica el descuento pero la respuesta se pierde
+        catalog.failAfterApplyingOnce();
+
+        RawResponse failed = postRaw(
+                "/api/v1/inventory/reservations/order-17/confirm", KEY, null);
+        assertEquals(502, failed.status());
+        assertEquals(ReservationStatus.ACTIVE,
+                reservations.findById("order-17").orElseThrow().getStatus());
+        assertEquals(1, catalog.decreased("offer-1"));
+
+        RawResponse retried = postRaw(
+                "/api/v1/inventory/reservations/order-17/confirm", KEY, null);
+
+        assertEquals(200, retried.status());
+        assertTrue(retried.body().contains("CONFIRMED"));
+        assertEquals(4, catalog.stockOf("offer-1"));
+        assertEquals(1, catalog.decreased("offer-1"));
+        assertEquals(4, catalog.stockOf("offer-2"));
+        assertEquals(1, catalog.decreased("offer-2"));
+    }
+
+    @Test
     void releaseFreesReservedStock() {
         catalog.set("offer-1", 2, true);
         postRaw("/api/v1/inventory/reservations", KEY, request("order-8a", "offer-1", 2));
@@ -393,6 +462,15 @@ class InventoryFlowIntegrationTest {
     private ReservationController.ReserveRequest request(String orderId, String offerId, int quantity) {
         return new ReservationController.ReserveRequest(orderId,
                 List.of(new ReservationController.ItemRequest(offerId, quantity)));
+    }
+
+    private ReservationController.ReserveRequest request(String orderId,
+                                                         ReservationController.ItemRequest... items) {
+        return new ReservationController.ReserveRequest(orderId, List.of(items));
+    }
+
+    private ReservationController.ItemRequest item(String offerId, int quantity) {
+        return new ReservationController.ItemRequest(offerId, quantity);
     }
 
     private RawResponse postRaw(String path, String key, Object body) {

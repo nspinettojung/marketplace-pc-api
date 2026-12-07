@@ -69,12 +69,23 @@ public class CatalogController {
     public record DecreaseStockRequest(int quantity) {
     }
 
+    public record DecreaseStockBatchRequest(String operationId,
+                                            List<CatalogService.StockDecrementItem> items) {
+    }
+
     @PostMapping("/offers/{offerId}/stock/decrease")
     public CatalogService.OfferSnapshot decreaseStock(
             @PathVariable(name = "offerId") String offerId,
             @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey,
             @RequestBody DecreaseStockRequest request) {
         return catalog.decreaseStock(offerId, request.quantity(), apiKey);
+    }
+
+    @PostMapping("/offers/stock/decrease")
+    public List<CatalogService.OfferSnapshot> decreaseStockBatch(
+            @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey,
+            @RequestBody DecreaseStockBatchRequest request) {
+        return catalog.decreaseStockBatch(request.operationId(), request.items(), apiKey);
     }
 
     public record CreateOfferRequest(String productId, String sellerId,

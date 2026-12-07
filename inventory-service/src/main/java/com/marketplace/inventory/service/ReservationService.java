@@ -130,13 +130,13 @@ public class ReservationService {
             // El pago llegó tarde: se re-adquiere el stock si sigue disponible.
             requireStockStillAvailable(reservation);
         }
-        for (ReservationItem item : reservation.getItems()) {
-            try {
-                catalog.decrease(item.offerId(), item.quantity());
-            } catch (CatalogStockConflictException exception) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT,
-                        "el stock cambió antes de confirmar la reserva");
-            }
+        try {
+            catalog.decreaseAll(orderId, reservation.getItems().stream()
+                    .map(item -> new CatalogStockClient.StockLine(item.offerId(), item.quantity()))
+                    .toList());
+        } catch (CatalogStockConflictException exception) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "el stock cambió antes de confirmar la reserva");
         }
         reservation.confirm();
         return reservations.save(reservation);
