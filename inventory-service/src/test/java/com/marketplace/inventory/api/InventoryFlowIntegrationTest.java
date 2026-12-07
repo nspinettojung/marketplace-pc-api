@@ -291,9 +291,96 @@ class InventoryFlowIntegrationTest {
 
         StockReservation expired = reservations.findById("order-10").orElseThrow();
         assertEquals(ReservationStatus.EXPIRED, expired.getStatus());
-        assertEquals(409, postRaw("/api/v1/inventory/reservations/order-10/confirm", KEY, null).status());
+        // el hold vencido no descontó stock del catálogo
+        assertEquals(5, catalog.stockOf("offer-1"));
+        assertEquals(0, catalog.decreased("offer-1"));
+    }
+
+    @Test
+    void confirmsExpiredReservationAfterReacquiringStock() {
+        catalog.set("offer-1", 5, true);
+        postRaw("/api/v1/inventory/reservations", KEY, request("order-11", "offer-1", 2));
+        clock.advance(Duration.ofMinutes(16));
+        assertEquals(1, service.releaseExpired());
+
+        RawResponse confirmed = postRaw(
+                "/api/v1/inventory/reservations/order-11/confirm", KEY, null);
+
+        assertEquals(200, confirmed.status());
+        assertTrue(confirmed.body().contains("CONFIRMED"));
+        assertEquals(ReservationStatus.CONFIRMED,
+                reservations.findById("order-11").orElseThrow().getStatus());
+        assertEquals(3, catalog.stockOf("offer-1"));
+        assertEquals(2, catalog.decreased("offer-1"));
+    }
+
+    @Test
+    void rejectsConfirmingExpiredReservationWhenStockWasTaken() {
+        catalog.set("offer-1", 2, true);
+        postRaw("/api/v1/inventory/reservations", KEY, request("order-12", "offer-1", 2));
+        clock.advance(Duration.ofMinutes(16));
+        assertEquals(1, service.releaseExpired());
+        catalog.set("offer-1", 0, true);
+
+        RawResponse confirmed = postRaw(
+                "/api/v1/inventory/reservations/order-12/confirm", KEY, null);
+
+        assertEquals(409, confirmed.status());
+        assertEquals(ReservationStatus.EXPIRED,
+                reservations.findById("order-12").orElseThrow().getStatus());
+        assertEquals(0, catalog.decreased("offer-1"));
+    }
+
+    @Test
+    void doesNotDisplaceAnotherActiveReservationWhenConfirmingExpired() {
+        catalog.set("offer-1", 3, true);
+        postRaw("/api/v1/inventory/reservations", KEY, request("order-13a", "offer-1", 2));
+        clock.advance(Duration.ofMinutes(16));
+        assertEquals(1, service.releaseExpired());
+        // otra orden toma el stock que dejó libre la vencida
         assertEquals(201, postRaw("/api/v1/inventory/reservations", KEY,
-                request("order-10b", "offer-1", 5)).status());
+                request("order-13b", "offer-1", 2)).status());
+
+        RawResponse confirmed = postRaw(
+                "/api/v1/inventory/reservations/order-13a/confirm", KEY, null);
+
+        assertEquals(409, confirmed.status());
+        assertEquals(ReservationStatus.EXPIRED,
+                reservations.findById("order-13a").orElseThrow().getStatus());
+        assertEquals(0, catalog.decreased("offer-1"));
+    }
+
+    @Test
+    void reservesAgainForAnExpiredOrder() {
+        catalog.set("offer-1", 5, true);
+        postRaw("/api/v1/inventory/reservations", KEY, request("order-14", "offer-1", 2));
+        clock.advance(Duration.ofMinutes(16));
+        assertEquals(1, service.releaseExpired());
+
+        ResponseEntity<ReservationController.ReservationResponse> renewed = http.post()
+                .uri("/api/v1/inventory/reservations")
+                .header("X-Internal-Api-Key", KEY)
+                .body(request("order-14", "offer-1", 3))
+                .retrieve().toEntity(ReservationController.ReservationResponse.class);
+
+        assertEquals(201, renewed.getStatusCode().value());
+        assertNotNull(renewed.getBody());
+        assertEquals("ACTIVE", renewed.getBody().status());
+        assertEquals(NOW.plus(Duration.ofMinutes(31)), renewed.getBody().expiresAt());
+        assertEquals(3, renewed.getBody().items().get(0).quantity());
+        assertEquals(ReservationStatus.ACTIVE,
+                reservations.findById("order-14").orElseThrow().getStatus());
+    }
+
+    @Test
+    void rejectsConfirmingReleasedReservation() {
+        catalog.set("offer-1", 5, true);
+        postRaw("/api/v1/inventory/reservations", KEY, request("order-15", "offer-1", 1));
+        postRaw("/api/v1/inventory/reservations/order-15/release", KEY, null);
+
+        assertEquals(409, postRaw(
+                "/api/v1/inventory/reservations/order-15/confirm", KEY, null).status());
+        assertEquals(0, catalog.decreased("offer-1"));
     }
 
     @Test

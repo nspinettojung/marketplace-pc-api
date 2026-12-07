@@ -50,7 +50,8 @@ public class ReservationService {
     }
 
     /**
-     * Reserva stock para una orden. Es idempotente por orderId mientras siga activa.
+     * Reserva stock para una orden. Es idempotente por orderId mientras siga activa;
+     * una reserva vencida se puede volver a reservar (el hold anterior ya se liberó).
      * synchronized evita sobreventa entre checkouts concurrentes en esta instancia.
      */
     @Transactional
@@ -67,8 +68,11 @@ public class ReservationService {
                     || existing.getStatus() == ReservationStatus.CONFIRMED) {
                 return new ReservationOutcome(existing, false);
             }
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "la reserva anterior ya no está activa");
+            if (existing.getStatus() == ReservationStatus.RELEASED) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "la reserva anterior fue liberada");
+            }
+            // EXPIRED: el hold ya se liberó, así que se puede volver a reservar.
         }
 
         List<Map<String, Object>> issues = new ArrayList<>();
@@ -94,8 +98,14 @@ public class ReservationService {
             throw new ReservationConflictException(issues);
         }
 
-        StockReservation saved = reservations.save(
-                new StockReservation(request.orderId(), now, now.plus(ttl), items));
+        StockReservation saved;
+        if (existing != null) {
+            existing.renew(now, now.plus(ttl), items);
+            saved = reservations.save(existing);
+        } else {
+            saved = reservations.save(
+                    new StockReservation(request.orderId(), now, now.plus(ttl), items));
+        }
         return new ReservationOutcome(saved, true);
     }
 
@@ -112,9 +122,13 @@ public class ReservationService {
         if (reservation.getStatus() == ReservationStatus.CONFIRMED) {
             return reservation;
         }
-        if (reservation.getStatus() != ReservationStatus.ACTIVE) {
+        if (reservation.getStatus() == ReservationStatus.RELEASED) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "la reserva no está activa");
+                    "la reserva fue liberada");
+        }
+        if (reservation.getStatus() == ReservationStatus.EXPIRED) {
+            // El pago llegó tarde: se re-adquiere el stock si sigue disponible.
+            requireStockStillAvailable(reservation);
         }
         for (ReservationItem item : reservation.getItems()) {
             try {
@@ -153,11 +167,24 @@ public class ReservationService {
     }
 
     private int releaseExpiredInternal(Instant now) {
-        List<StockReservation> due = reservations
-                .findByStatusAndExpiresAtLessThanEqual(ReservationStatus.ACTIVE, now);
-        due.forEach(StockReservation::expire);
-        reservations.saveAll(due);
-        return due.size();
+        return reservations.expireDue(ReservationStatus.EXPIRED,
+                ReservationStatus.ACTIVE, now);
+    }
+
+    /**
+     * Una reserva vencida liberó su hold; para confirmarla se exige que el stock
+     * siga alcanzando una vez descontadas las reservas activas de otras órdenes.
+     */
+    private void requireStockStillAvailable(StockReservation reservation) {
+        for (ReservationItem item : reservation.getItems()) {
+            OfferStock offer = catalog.offer(item.offerId());
+            int reservedByOthers = activeReserved(item.offerId());
+            if (offer == null || !offer.available()
+                    || offer.stock() - reservedByOthers < item.quantity()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "el stock reservado ya no está disponible");
+            }
+        }
     }
 
     private int activeReserved(String offerId) {

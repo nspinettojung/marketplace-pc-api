@@ -27,6 +27,7 @@ Las historias 1 a 4 son las acordadas en la conversación. Las 5 a 14 están **r
 |---|---|---|
 | 1 | Reproducibilidad: Postgres + Flyway, Docker Compose y CI | ✅ |
 | 2.1 | Facturación resiliente: cola de pendientes y reintento programado | ✅ |
+| 2.2 | Reserva expirada: re-adquisición de stock al confirmar y re-reserva de una vencida | ✅ |
 
 ## Deuda técnica saldada
 
@@ -36,6 +37,7 @@ Las historias 1 a 4 son las acordadas en la conversación. Las 5 a 14 están **r
 - Historial de órdenes paginado (`page`/`size`).
 - Catálogo sin N+1 al listar componentes.
 - Emisión de facturas con cola durable de pendientes y reintento programado.
+- Confirmación de reservas vencidas con re-adquisición de stock y re-reserva de una reserva expirada.
 - Postgres + Flyway, Docker Compose y CI para reproducir el entorno.
 
 Queda pendiente sacar la búsqueda/filtros/paginación del catálogo de memoria a SQL, validar `docker compose up --build` con Docker real, y el resto de la deuda por historia anotada en `PROGRESS.md`.

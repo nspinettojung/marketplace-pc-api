@@ -1,15 +1,18 @@
 # Progreso
 
 **Estado:** en curso
-**Actualizado:** 2026-12-07 10:30
+**Actualizado:** 2026-12-07 11:10
 **Rama:** main
 **Sin commitear:** nada.
 
 ## Objetivo
-Marketplace de componentes de PC del PRD (ARS, español, frontend externo vía `/api/v1`), en monorepo Maven. Alcance: MVP transaccional catálogo → pago. Historias 1 a 14 terminadas; fases post-MVP 1 (reproducibilidad) y 2.1 (facturación resiliente) completas.
+Marketplace de componentes de PC del PRD (ARS, español, frontend externo vía `/api/v1`), en monorepo Maven. Alcance: MVP transaccional catálogo → pago. Historias 1 a 14 terminadas; fases post-MVP 1 (reproducibilidad), 2.1 (facturación resiliente) y 2.2 (reserva expirada) completas.
 
 ## Dónde me quedé
-Fase 2.1 (facturación resiliente) terminada. `payment-service` agregó la cola durable `pending_invoice_issuances` (migración `V2__pending_invoice_issuances.sql`, también creada por Hibernate en tests) con `order_id` (PK), `payment_id`, `created_at`, `last_attempt_at`, `attempts` y `last_error` (500). Al aprobarse el pago se intenta emitir la factura de forma síncrona; si invoicing falla, la orden queda encolada y el pago **no** se revierte. Un scheduler (`@Scheduled`, `invoicing.retry-scan-ms`, default 60000) barre los pendientes, reintenta emitir y borra el registro al lograrlo; como la emisión de invoicing es idempotente por orden, un reintento no duplica comprobantes. Tests: la aprobación sigue en 200 si invoicing está caído y el barrido reintenta hasta emitir (y no vuelve a emitir después). Suite completa: **218 tests, 0 fallos**.
+Fase 2.2 (reserva expirada) terminada. En `inventory-service`, confirmar una reserva `EXPIRED` ya no devuelve 409: vuelve a adquirir el stock y la confirma si todavía alcanza, descontando las reservas `ACTIVE` de otras órdenes; si el stock ya se ocupó, sigue 409 y el pago queda pendiente de compensación. Además, una reserva `EXPIRED` se puede volver a reservar con el mismo `orderId` (nueva ventana TTL y nuevos ítems), mientras que `RELEASED` sigue siendo terminal. El barrido de vencimiento pasó de cargar-y-guardar a un `UPDATE ... WHERE status = ACTIVE AND expiresAt <= now`, para no pisar una confirmación concurrente. Tests nuevos: confirmación de vencida re-adquiriendo stock, 409 si el stock se ocupó o no alcanza, no desplazar otra reserva activa, re-reserva de una vencida y confirmación de una liberada. Suite completa: **223 tests, 0 fallos**.
+
+## Fase 2.1 (facturación resiliente)
+`payment-service` agregó la cola durable `pending_invoice_issuances` (migración `V2__pending_invoice_issuances.sql`, también creada por Hibernate en tests) con `order_id` (PK), `payment_id`, `created_at`, `last_attempt_at`, `attempts` y `last_error` (500). Al aprobarse el pago se intenta emitir la factura de forma síncrona; si invoicing falla, la orden queda encolada y el pago **no** se revierte. Un scheduler (`@Scheduled`, `invoicing.retry-scan-ms`, default 60000) barre los pendientes, reintenta emitir y borra el registro al lograrlo; como la emisión de invoicing es idempotente por orden, un reintento no duplica comprobantes. Tests: la aprobación sigue en 200 si invoicing está caído y el barrido reintenta hasta emitir (y no vuelve a emitir después).
 
 ## Fase 1 (reproducibilidad)
 Postgres 17 + Flyway por servicio con DB (11 servicios; `compatibility` y `backoffice` no tienen DB), con migración `V1__init.sql` alineada a las entidades. Perfil `docker`: Postgres, `ddl-auto=validate`, Flyway activo y seeds demo solo en `db/demo` (catálogo y vendedores). Perfiles `local` y `test`: H2 + `ddl-auto=create-drop` y Flyway apagado. `docker-compose.yml` levanta 1 Postgres (una DB por servicio creada por `docker/init-dbs.sql`) y los 13 servicios con URLs internas y claves por env var (`JWT_SECRET`, `INTERNAL_API_KEY`, etc.). `Dockerfile` multi-stage (build Maven + runtime JRE 25), `.dockerignore` y CI en `.github/workflows/ci.yml` (Temurin 25 + `mvn -B test`). Falta validar el primer `docker compose up --build` con Docker real.
@@ -27,12 +30,12 @@ Historia 12 (reseñas) terminada. Nuevo `review-service` (puerto 8090, H2 + JWT)
 Historia 11 (envíos) terminada. Nuevo `shipping-service` (puerto 8089, H2 + JWT): `POST /api/v1/shipping/quotes` (público, zonas CABA/GBA/interior, tarifa base + kg real/volumétrico), `POST/GET /api/v1/shipping/shipments`, `GET /{id}/label` (PDF con OpenPDF), `GET /api/v1/shipping/tracking/{trackingNumber}` (público), `PATCH /{id}/status` (solo el vendedor dueño) y `POST /api/v1/shipping/webhooks/tracking` (`X-Internal-Api-Key`, idempotente por `eventId`). Operadores sandbox `CORREO_ARGENTINO`, `ANDREANI`, `PICKUP_BRANCH` y `PICKUP_SELLER`; el retiro en sucursal/local salta de `READY_FOR_PICKUP` a `DELIVERED`. `order-service` sumó `GET /api/v1/orders/sub-orders/{id}` y `PATCH /api/v1/orders/sub-orders/{id}/status` (internos, idempotentes) y sincroniza el estado global de la orden; el retiro puede entregar directo desde `PREPARING` sin pasar por `SHIPPED`. Se sembraron `seller-1`/`seller-2` aprobados en seller-service. Suite completa: **174 tests, 0 fallos**. Checks HTTP reales de envíos end-to-end: **72/72**.
 
 ## Siguiente paso
-Fases 1 y 2.1 completas. Sigue 2.2 (reserva expirada: confirmar una reserva vencida no debe dejar la orden colgada), 2.3 (reintento de pago) y 2.4 (atomicidad/idempotencia pendientes), y después Fase 3 (hardening de IDs/validación y seguridad operativa). Antes de avanzar conviene validar `docker compose up --build` con Docker real y decidir si CI suma Testcontainers.
+Fases 1, 2.1 y 2.2 completas. Sigue 2.3 (reintento de pago) y 2.4 (atomicidad/idempotencia pendientes), y después Fase 3 (hardening de IDs/validación y seguridad operativa). Antes de avanzar conviene validar `docker compose up --build` con Docker real y decidir si CI suma Testcontainers.
 
 ## Pendiente
 - [x] Fase 1: Postgres/Flyway por servicio, Docker Compose y CI.
 - [x] Fase 2.1: facturación resiliente con cola de pendientes y reintento programado.
-- [ ] Fase 2.2: reserva expirada (compensación/reintento al confirmar una reserva vencida).
+- [x] Fase 2.2: reserva expirada (re-adquisición de stock al confirmar y re-reserva).
 - [ ] Fase 2.3: reintento de pago (hoy un rechazo cancela la orden y no permite reintentar).
 - [ ] Fase 2.4: atomicidad/idempotencia pendientes (confirmación multi-ítem, conversión del armador al carrito).
 - [x] Historia 14: backoffice de reportes GMV/órdenes/comisiones (`backoffice-service`).
@@ -40,7 +43,7 @@ Fases 1 y 2.1 completas. Sigue 2.2 (reserva expirada: confirmar una reserva venc
 - [ ] Deuda del armador: la conversión al carrito no es atómica (crea el carrito y agrega ítems uno a uno), no es idempotente y no vacía el carrito previo; el precio no se persiste; sin borrado de builds ni paginación del listado; la potencia es una estimación por TDP declarado y no cubre otros consumos.
 - [ ] Deuda de compatibilidad: reglas v1 en JSON sin backoffice ni edición en caliente; solo CPU/motherboard/RAM (faltan GPU, fuente, gabinete, coolers y almacenamiento de §8.2); sin filtrado de opciones compatibles (RF-081), sin consumo/potencia (RF-083) ni alternativas (RF-086); no se midió el p95 < 200 ms; specs libres sin validar al publicar; endpoint público sin rate limiting y cliente del catálogo sin timeouts.
 - [ ] Deuda de vendedores: sin suspensión/baja, comisiones, vinculación OAuth con Mercado Pago ni reputación (RF-011 a RF-015); sin alta de producto maestro ni carga masiva (RF-022 completa/RF-023); la aprobación usa clave interna en lugar de un rol ADMIN real; los perfiles semilla `seller-1`/`seller-2` solo existen en el perfil local.
-- [ ] Deuda de inventario: confirmar una reserva ya expirada devuelve 409 y deja la orden en `PENDING_PAYMENT` (definir compensación o reintento); confirmación multi-ítem no es atómica si el catálogo falla a mitad; el scheduler y `synchronized` solo protegen una instancia (sin lock distribuido).
+- [ ] Deuda de inventario: si al confirmar una reserva vencida el stock ya se ocupó, devuelve 409 y el pago queda pendiente de compensación/reembolso; la confirmación multi-ítem no es atómica si el catálogo falla a mitad (puede descontar algunos ítems antes de fallar); el scheduler y `synchronized` solo protegen una instancia (sin lock distribuido).
 - [ ] Deuda de pagos: al rechazar se cancela la orden, así que no se puede reintentar el pago (coherente con liberar la reserva); sin split (depende de vendedores), sin reembolsos/conciliación/retención (RF-054/055/056), sin verificar la llamada real a Mercado Pago.
 - [ ] Deuda de reseñas: sin edición/eliminación, sin moderación ni respuesta del vendedor (RF-071), sin reputación agregada al vendedor (RF-014), y la verificación depende de `order-service` disponible.
 - [ ] Deuda de envíos: operadores simulados sin integración real con Correo Argentino/Andreani; sin devoluciones ni reembolsos logísticos; sin listado paginado de envíos; peso y dimensiones se informan manualmente; webhooks sin reintentos ni cola; el retiro se entrega con el mismo estado `DELIVERED` que un envío a domicilio.

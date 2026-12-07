@@ -56,8 +56,15 @@ public class StockReservation {
         this.status = ReservationStatus.RELEASED;
     }
 
-    public void expire() {
-        this.status = ReservationStatus.EXPIRED;
+    /**
+     * Reabre una reserva vencida con una nueva ventana y, si corresponde, con
+     * los ítems de un checkout reintentado.
+     */
+    public void renew(Instant createdAt, Instant expiresAt, List<ReservationItem> items) {
+        this.status = ReservationStatus.ACTIVE;
+        this.createdAt = createdAt;
+        this.expiresAt = expiresAt;
+        this.items = new ArrayList<>(items);
     }
 
     public String getOrderId() {
