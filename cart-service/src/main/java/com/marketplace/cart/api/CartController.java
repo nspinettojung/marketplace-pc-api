@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -40,6 +41,9 @@ public class CartController {
     public record UpdateQuantityRequest(int quantity) {
     }
 
+    public record ReplaceCartRequest(List<AddItemRequest> items) {
+    }
+
     @PostMapping("/carts")
     @ResponseStatus(HttpStatus.CREATED)
     public CartResponse create(Authentication authentication) {
@@ -49,6 +53,17 @@ public class CartController {
     @GetMapping("/cart")
     public CartResponse own(Authentication authentication) {
         return toResponse(carts.own(actor(authentication)));
+    }
+
+    @PutMapping("/carts")
+    public CartResponse replace(Authentication authentication,
+                                @RequestBody ReplaceCartRequest request) {
+        List<CartService.CartLine> lines = request == null || request.items() == null
+                ? List.of()
+                : request.items().stream()
+                        .map(item -> new CartService.CartLine(item.offerId(), item.quantity()))
+                        .toList();
+        return toResponse(carts.replaceOwn(actor(authentication), lines));
     }
 
     @GetMapping("/carts/{id}")

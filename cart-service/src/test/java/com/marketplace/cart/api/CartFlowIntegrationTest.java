@@ -19,6 +19,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 
 import javax.crypto.SecretKey;
@@ -265,6 +266,80 @@ class CartFlowIntegrationTest {
         assertEquals(404, statusOf(http.post()
                 .uri("/api/v1/carts/{id}/merge", "no-existe")
                 .header("Authorization", "Bearer " + ana)));
+    }
+
+    @Test
+    void replacesOwnCartAndClearsPreviousItems() {
+        String ana = token("ana-replace@example.com");
+        CartController.CartResponse original = ownCart(ana);
+        addItemAs(original.id(), "offer-1", 1, ana);
+
+        CartController.CartResponse replaced = replaceOwn(ana,
+                new CartController.AddItemRequest("offer-2", 2));
+        assertEquals(original.id(), replaced.id());
+        assertEquals(1, replaced.items().size());
+        assertEquals("offer-2", replaced.items().get(0).offerId());
+        assertEquals(2, replaced.items().get(0).quantity());
+        assertEquals(0, replaced.total().compareTo(new BigDecimal("100000")));
+
+        // repetir la misma conversión es idempotente
+        CartController.CartResponse again = replaceOwn(ana,
+                new CartController.AddItemRequest("offer-2", 2));
+        assertEquals(replaced.id(), again.id());
+        assertEquals(1, again.items().size());
+        assertEquals(2, again.items().get(0).quantity());
+    }
+
+    @Test
+    void invalidReplacementLeavesCartUntouched() {
+        String beto = token("beto-replace@example.com");
+        CartController.CartResponse cart = ownCart(beto);
+        addItemAs(cart.id(), "offer-1", 1, beto);
+
+        assertEquals(409, replaceOwnStatus(beto,
+                new CartController.AddItemRequest("offer-1", 1),
+                new CartController.AddItemRequest("offer-zero", 1)));
+        assertEquals(404, replaceOwnStatus(beto,
+                new CartController.AddItemRequest("no-existe", 1)));
+        assertEquals(400, replaceOwnStatus(beto,
+                new CartController.AddItemRequest("offer-1", 0)));
+        assertEquals(400, replaceOwnStatus(beto));
+
+        CartController.CartResponse unchanged = ownCart(beto);
+        assertEquals(cart.id(), unchanged.id());
+        assertEquals(1, unchanged.items().size());
+        assertEquals("offer-1", unchanged.items().get(0).offerId());
+        assertEquals(1, unchanged.items().get(0).quantity());
+    }
+
+    @Test
+    void replacementRequiresToken() {
+        int status = http.put()
+                .uri("/api/v1/carts")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new CartController.ReplaceCartRequest(List.of(
+                        new CartController.AddItemRequest("offer-1", 1))))
+                .exchange((request, response) -> response.getStatusCode().value());
+        assertEquals(401, status);
+    }
+
+    private CartController.CartResponse replaceOwn(String token,
+                                                   CartController.AddItemRequest... items) {
+        return http.put()
+                .uri("/api/v1/carts")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new CartController.ReplaceCartRequest(List.of(items)))
+                .retrieve().body(CartController.CartResponse.class);
+    }
+
+    private int replaceOwnStatus(String token, CartController.AddItemRequest... items) {
+        return http.put()
+                .uri("/api/v1/carts")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new CartController.ReplaceCartRequest(List.of(items)))
+                .exchange((request, response) -> response.getStatusCode().value());
     }
 
     private int quantityOf(CartController.CartResponse cart, String offerId) {

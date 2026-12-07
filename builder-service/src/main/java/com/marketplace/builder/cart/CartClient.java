@@ -4,5 +4,5 @@ import java.util.List;
 
 public interface CartClient {
 
-    CartSnapshot createAndAdd(String authorization, List<CartLine> lines);
+    CartSnapshot replaceCart(String authorization, List<CartLine> lines);
 }

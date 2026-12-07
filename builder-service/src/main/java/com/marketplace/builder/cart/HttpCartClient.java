@@ -27,27 +27,22 @@ public class HttpCartClient implements CartClient {
     private record AddItemRequest(String offerId, int quantity) {
     }
 
+    private record ReplaceCartRequest(List<AddItemRequest> items) {
+    }
+
     @Override
-    public CartSnapshot createAndAdd(String authorization, List<CartLine> lines) {
+    public CartSnapshot replaceCart(String authorization, List<CartLine> lines) {
         try {
-            CartSnapshot cart = http.post()
+            return http.put()
                     .uri("/api/v1/carts")
                     .header("Authorization", authorization)
+                    .body(new ReplaceCartRequest(lines.stream()
+                            .map(line -> new AddItemRequest(line.offerId(), line.quantity()))
+                            .toList()))
                     .exchange((request, response) -> {
                         requireCartStatus(response);
                         return response.bodyTo(CartSnapshot.class);
                     });
-            for (CartLine line : lines) {
-                cart = http.post()
-                        .uri("/api/v1/carts/{id}/items", cart.id())
-                        .header("Authorization", authorization)
-                        .body(new AddItemRequest(line.offerId(), line.quantity()))
-                        .exchange((request, response) -> {
-                            requireCartStatus(response);
-                            return response.bodyTo(CartSnapshot.class);
-                        });
-            }
-            return cart;
         } catch (RestClientException exception) {
             throw new CartUnavailableException();
         }
@@ -63,7 +58,7 @@ public class HttpCartClient implements CartClient {
         if (status >= 200 && status < 300) {
             return;
         }
-        if (status == 400 || status == 404 || status == 409) {
+        if (status == 400 || status == 401 || status == 404 || status == 409) {
             throw new CartConflictException("el carrito rechazó la conversión: " + body(response));
         }
         throw new CartUnavailableException();

@@ -29,6 +29,7 @@ Las historias 1 a 4 son las acordadas en la conversación. Las 5 a 14 están **r
 | 2.1 | Facturación resiliente: cola de pendientes y reintento programado | ✅ |
 | 2.2 | Reserva expirada: re-adquisición de stock al confirmar y re-reserva de una vencida | ✅ |
 | 2.3 | Reintento de pago: el rechazo mantiene orden y reserva, y se puede pagar de nuevo | ✅ |
+| 2.4 | Atomicidad/idempotencia: descuento batch en catálogo y conversión del armador al carrito en una sola operación | ✅ |
 
 ## Deuda técnica saldada
 
@@ -40,6 +41,8 @@ Las historias 1 a 4 son las acordadas en la conversación. Las 5 a 14 están **r
 - Emisión de facturas con cola durable de pendientes y reintento programado.
 - Confirmación de reservas vencidas con re-adquisición de stock y re-reserva de una reserva expirada.
 - Reintento de pago tras un rechazo sin liberar la reserva ni cancelar la orden.
+- Descuento de stock multi-ítem atómico e idempotente por `operationId` (ledger `stock_decrements`).
+- Conversión del armador al carrito en una sola operación atómica e idempotente (`PUT /api/v1/carts`).
 - Postgres + Flyway, Docker Compose y CI para reproducir el entorno.
 
 Queda pendiente sacar la búsqueda/filtros/paginación del catálogo de memoria a SQL, validar `docker compose up --build` con Docker real, y el resto de la deuda por historia anotada en `PROGRESS.md`.

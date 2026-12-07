@@ -155,7 +155,7 @@ public class BuildService {
             default -> throw new InvalidBuildException(
                     "strategy debe ser CHEAPEST o SINGLE_SELLER");
         };
-        return cart.createAndAdd(authorization, lines);
+        return cart.replaceCart(authorization, lines);
     }
 
     private Assembled assemble(Build build) {

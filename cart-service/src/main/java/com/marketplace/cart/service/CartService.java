@@ -11,10 +11,17 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class CartService {
+
+    public record CartLine(String offerId, int quantity) {
+    }
 
     private final CartRepository carts;
     private final CatalogClient catalog;
@@ -145,6 +152,43 @@ public class CartService {
         Cart merged = carts.save(target);
         carts.delete(guest);
         return merged;
+    }
+
+    /**
+     * Reemplaza el carrito del comprador con las líneas indicadas en una sola
+     * operación: valida todas las ofertas antes de tocar el carrito, así una
+     * oferta inválida no deja ítems a medio cargar. Es idempotente.
+     */
+    @Transactional
+    public synchronized Cart replaceOwn(String ownerEmail, List<CartLine> lines) {
+        if (ownerEmail == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "se requiere autenticación");
+        }
+        if (lines == null || lines.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "el carrito no puede quedar vacío");
+        }
+        Set<String> offerIds = new HashSet<>();
+        List<CartItem> items = new ArrayList<>();
+        for (CartLine line : lines) {
+            if (line == null || line.offerId() == null || line.offerId().isBlank()
+                    || line.quantity() < 1) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ítem de carrito inválido");
+            }
+            if (!offerIds.add(line.offerId())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "oferta repetida en el carrito");
+            }
+            OfferSnapshot offer = offerAvailable(line.offerId());
+            if (line.quantity() > offer.stock()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "stock insuficiente");
+            }
+            items.add(new CartItem(offer.offerId(), offer.productId(), offer.name(),
+                    offer.sellerId(), offer.priceArs(), line.quantity()));
+        }
+        Cart cart = own(ownerEmail);
+        cart.clearItems();
+        items.forEach(cart::addItem);
+        return carts.save(cart);
     }
 
     public BigDecimal total(Cart cart) {

@@ -155,7 +155,7 @@ class BuilderFlowIntegrationTest {
         private CartSnapshot next = new CartSnapshot("cart-1", List.of(), BigDecimal.ZERO);
 
         @Override
-        public CartSnapshot createAndAdd(String authorization, List<CartLine> lines) {
+        public CartSnapshot replaceCart(String authorization, List<CartLine> lines) {
             calls.add(new Call(authorization, List.copyOf(lines)));
             if (failure != null) {
                 throw failure;
