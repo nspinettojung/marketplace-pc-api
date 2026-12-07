@@ -82,10 +82,12 @@ public class WebhookService {
         invoiceIssuance.issueOrEnqueue(payment.getOrderId(), payment.getId());
     }
 
+    /**
+     * Un rechazo no libera el stock ni cancela la orden: la reserva sigue activa
+     * hasta su TTL para que el comprador pueda reintentar con un pago nuevo.
+     */
     private void reject(Payment payment) {
         if (payment.getStatus() == PaymentStatus.PENDING) {
-            inventory.release(payment.getOrderId());
-            orders.cancel(payment.getOrderId());
             payment.reject();
         }
     }

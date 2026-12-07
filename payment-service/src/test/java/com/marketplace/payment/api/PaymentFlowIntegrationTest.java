@@ -37,6 +37,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -419,8 +420,9 @@ class PaymentFlowIntegrationTest {
         assertEquals(PaymentStatus.REJECTED,
                 payments.findById(payment.id()).orElseThrow().getStatus());
         assertTrue(orders.paidOrders.isEmpty());
-        assertEquals(List.of("order-13"), inventory.released);
-        assertEquals(List.of("order-13"), orders.cancelledOrders);
+        // el rechazo no libera la reserva ni cancela la orden: queda margen para reintentar
+        assertTrue(inventory.released.isEmpty());
+        assertTrue(orders.cancelledOrders.isEmpty());
     }
 
     @Test
@@ -438,9 +440,103 @@ class PaymentFlowIntegrationTest {
         assertEquals(PaymentStatus.REJECTED,
                 payments.findById(payment.id()).orElseThrow().getStatus());
         assertTrue(orders.paidOrders.isEmpty());
-        assertEquals(List.of("order-14"), inventory.released);
-        assertEquals(List.of("order-14"), orders.cancelledOrders);
+        assertTrue(inventory.released.isEmpty());
+        assertTrue(orders.cancelledOrders.isEmpty());
         assertTrue(inventory.confirmed.isEmpty());
+    }
+
+    @Test
+    void allowsRetryingWithANewPaymentAfterRejection() {
+        PaymentController.PaymentResponse rejected = createTransfer("order-17", "ana@example.com");
+        postWebhook(signature(rejected.id(), "req-1", "1760000000"), "req-1",
+                new PaymentController.WebhookRequest("evt-17a", rejected.id(), "rejected"));
+
+        PaymentController.PaymentResponse retried =
+                createPayment("order-17", "ana@example.com", "TRANSFER");
+
+        assertNotNull(retried);
+        assertNotEquals(rejected.id(), retried.id());
+        assertEquals("PENDING", retried.status());
+        assertEquals(PaymentStatus.REJECTED,
+                payments.findById(rejected.id()).orElseThrow().getStatus());
+        assertEquals(2, payments.count());
+    }
+
+    @Test
+    void allowsRetryingWithAnotherMethodAfterRejection() {
+        PaymentController.PaymentResponse rejected = createTransfer("order-18", "ana@example.com");
+        postWebhook(signature(rejected.id(), "req-1", "1760000000"), "req-1",
+                new PaymentController.WebhookRequest("evt-18a", rejected.id(), "rejected"));
+
+        PaymentController.PaymentResponse retried =
+                createPayment("order-18", "ana@example.com", "MERCADO_PAGO");
+
+        assertNotNull(retried);
+        assertEquals("MERCADO_PAGO", retried.method());
+        assertEquals("PENDING", retried.status());
+        assertNotNull(retried.initPoint());
+        assertEquals(List.of(retried.id()), gateway.paymentIds);
+    }
+
+    @Test
+    void approvesAfterRetryingARejectedPayment() {
+        PaymentController.PaymentResponse rejected = createTransfer("order-19", "ana@example.com");
+        postWebhook(signature(rejected.id(), "req-1", "1760000000"), "req-1",
+                new PaymentController.WebhookRequest("evt-19a", rejected.id(), "rejected"));
+        PaymentController.PaymentResponse retried =
+                createPayment("order-19", "ana@example.com", "TRANSFER");
+        assertNotNull(retried);
+
+        RawResponse response = postWebhook(
+                signature(retried.id(), "req-2", "1760000000"), "req-2",
+                new PaymentController.WebhookRequest("evt-19b", retried.id(), "approved"));
+
+        assertEquals(200, response.status());
+        assertEquals(PaymentStatus.APPROVED,
+                payments.findById(retried.id()).orElseThrow().getStatus());
+        assertEquals(PaymentStatus.REJECTED,
+                payments.findById(rejected.id()).orElseThrow().getStatus());
+        assertEquals(List.of("order-19"), orders.paidOrders);
+        assertEquals(List.of("order-19"), inventory.confirmed);
+        assertEquals(List.of(new FakeInvoicing.Call("order-19", retried.id())), invoicing.calls);
+        assertTrue(inventory.released.isEmpty());
+        assertTrue(orders.cancelledOrders.isEmpty());
+    }
+
+    @Test
+    void cancelledWebhookAlsoAllowsRetrying() {
+        PaymentController.PaymentResponse cancelled = createTransfer("order-20", "ana@example.com");
+        RawResponse response = postWebhook(
+                signature(cancelled.id(), "req-1", "1760000000"), "req-1",
+                new PaymentController.WebhookRequest("evt-20a", cancelled.id(), "cancelled"));
+
+        assertEquals(200, response.status());
+        assertEquals(PaymentStatus.REJECTED,
+                payments.findById(cancelled.id()).orElseThrow().getStatus());
+        assertTrue(inventory.released.isEmpty());
+        assertTrue(orders.cancelledOrders.isEmpty());
+
+        PaymentController.PaymentResponse retried =
+                createPayment("order-20", "ana@example.com", "TRANSFER");
+        assertNotNull(retried);
+        assertNotEquals(cancelled.id(), retried.id());
+        assertEquals("PENDING", retried.status());
+    }
+
+    @Test
+    void reusesPendingPaymentWhenRetryingSameMethod() {
+        orders.put(new OrderSnapshot("order-21", "ana@example.com", "PENDING_PAYMENT",
+                new BigDecimal("200000")));
+
+        PaymentController.PaymentResponse first =
+                createPayment("order-21", "ana@example.com", "TRANSFER");
+        PaymentController.PaymentResponse second =
+                createPayment("order-21", "ana@example.com", "TRANSFER");
+
+        assertNotNull(first);
+        assertNotNull(second);
+        assertEquals(first.id(), second.id());
+        assertEquals(1, payments.count());
     }
 
     @Test
@@ -505,10 +601,15 @@ class PaymentFlowIntegrationTest {
 
     private PaymentController.PaymentResponse createTransfer(String orderId, String email) {
         orders.put(new OrderSnapshot(orderId, email, "PENDING_PAYMENT", new BigDecimal("200000")));
+        return createPayment(orderId, email, "TRANSFER");
+    }
+
+    private PaymentController.PaymentResponse createPayment(String orderId, String email,
+                                                            String method) {
         return http.post()
                 .uri("/api/v1/payments")
                 .header("Authorization", "Bearer " + token(email))
-                .body(new PaymentController.CreateRequest(orderId, "TRANSFER"))
+                .body(new PaymentController.CreateRequest(orderId, method))
                 .retrieve().toEntity(PaymentController.PaymentResponse.class).getBody();
     }
 
