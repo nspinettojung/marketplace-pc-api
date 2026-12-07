@@ -21,6 +21,13 @@ Las historias 1 a 4 son las acordadas en la conversación. Las 5 a 14 están **r
 | 13 | Facturación electrónica y comisión del marketplace | invoicing-service | ✅ |
 | 14 | Backoffice: reportes de GMV, órdenes y comisiones | backoffice-service | ✅ |
 
+## Fases post-MVP
+
+| Fase | Alcance | Estado |
+|---|---|---|
+| 1 | Reproducibilidad: Postgres + Flyway, Docker Compose y CI | ✅ |
+| 2.1 | Facturación resiliente: cola de pendientes y reintento programado | ✅ |
+
 ## Deuda técnica saldada
 
 - Timeouts en los clientes HTTP internos y en el gateway de Mercado Pago.
@@ -28,8 +35,10 @@ Las historias 1 a 4 son las acordadas en la conversación. Las 5 a 14 están **r
 - Checkout idempotente (`Idempotency-Key`) con vaciado del carrito.
 - Historial de órdenes paginado (`page`/`size`).
 - Catálogo sin N+1 al listar componentes.
+- Emisión de facturas con cola durable de pendientes y reintento programado.
+- Postgres + Flyway, Docker Compose y CI para reproducir el entorno.
 
-Queda pendiente sacar la búsqueda/filtros/paginación del catálogo de memoria a SQL, y el resto de la deuda por historia anotada en `PROGRESS.md`.
+Queda pendiente sacar la búsqueda/filtros/paginación del catálogo de memoria a SQL, validar `docker compose up --build` con Docker real, y el resto de la deuda por historia anotada en `PROGRESS.md`.
 
 ## Referencias del PRD
 

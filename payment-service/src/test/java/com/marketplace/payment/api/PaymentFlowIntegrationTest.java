@@ -3,10 +3,12 @@ package com.marketplace.payment.api;
 import com.marketplace.payment.gateway.MercadoPagoGateway;
 import com.marketplace.payment.inventory.InventoryClient;
 import com.marketplace.payment.invoicing.InvoicingClient;
+import com.marketplace.payment.invoicing.InvoiceIssuanceService;
 import com.marketplace.payment.model.PaymentStatus;
 import com.marketplace.payment.order.OrderClient;
 import com.marketplace.payment.order.OrderSnapshot;
 import com.marketplace.payment.repository.PaymentRepository;
+import com.marketplace.payment.repository.PendingInvoiceIssuanceRepository;
 import com.marketplace.payment.repository.WebhookEventRepository;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
@@ -34,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -50,6 +53,8 @@ class PaymentFlowIntegrationTest {
     @Autowired FakeInventory inventory;
     @Autowired FakeInvoicing invoicing;
     @Autowired PaymentRepository payments;
+    @Autowired PendingInvoiceIssuanceRepository pendingIssuances;
+    @Autowired InvoiceIssuanceService issuance;
     @Autowired WebhookEventRepository events;
 
     RestClient http;
@@ -184,6 +189,7 @@ class PaymentFlowIntegrationTest {
         gateway.reset();
         inventory.reset();
         invoicing.reset();
+        pendingIssuances.deleteAll();
         payments.deleteAll();
         events.deleteAll();
     }
@@ -452,13 +458,14 @@ class PaymentFlowIntegrationTest {
         assertEquals(List.of("order-8"), orders.paidOrders);
         assertEquals(List.of("order-8"), inventory.confirmed);
         assertEquals(List.of(new FakeInvoicing.Call("order-8", payment.id())), invoicing.calls);
+        assertTrue(pendingIssuances.findAll().isEmpty());
     }
 
     @Test
     void approvesPaymentEvenIfInvoicingFails() {
         PaymentController.PaymentResponse payment = createTransfer("order-15", "ana@example.com");
         String ts = "1760000000";
-        invoicing.failWith(new RestClientException("invoicing caído"));
+        invoicing.failWith(new RestClientException("invoicing ca��do"));
 
         RawResponse response = postWebhook(
                 signature(payment.id(), "req-1", ts), "req-1",
@@ -469,6 +476,31 @@ class PaymentFlowIntegrationTest {
                 payments.findById(payment.id()).orElseThrow().getStatus());
         assertEquals(List.of("order-15"), orders.paidOrders);
         assertEquals(List.of("order-15"), inventory.confirmed);
+        assertEquals(1, pendingIssuances.findAll().size());
+        assertEquals("order-15", pendingIssuances.findAll().get(0).getOrderId());
+        assertEquals(payment.id(), pendingIssuances.findAll().get(0).getPaymentId());
+    }
+
+    @Test
+    void retriesPendingInvoicingUntilItSucceeds() {
+        PaymentController.PaymentResponse payment = createTransfer("order-16", "ana@example.com");
+        String ts = "1760000000";
+        invoicing.failWith(new RestClientException("invoicing ca��do"));
+
+        postWebhook(signature(payment.id(), "req-1", ts), "req-1",
+                new PaymentController.WebhookRequest("evt-16", payment.id(), "approved"));
+
+        assertEquals(1, pendingIssuances.findAll().size());
+
+        invoicing.reset();
+        issuance.retryPending();
+
+        assertEquals(List.of(new FakeInvoicing.Call("order-16", payment.id())), invoicing.calls);
+        assertTrue(pendingIssuances.findAll().isEmpty());
+
+        // idempotente: otro barrido no vuelve a emitir
+        issuance.retryPending();
+        assertEquals(1, invoicing.calls.size());
     }
 
     private PaymentController.PaymentResponse createTransfer(String orderId, String email) {
