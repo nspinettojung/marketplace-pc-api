@@ -654,6 +654,10 @@ class OrderFlowIntegrationTest {
     void rejectsVerifiedPurchaseWithInvalidKey() {
         assertEquals(401, getVerifiedPurchase("ana@example.com", "cpu-1", "otra-clave").status());
         assertEquals(401, getVerifiedPurchase("ana@example.com", "cpu-1", null).status());
+        assertEquals(400, getVerifiedPurchase("ana@example.com", "cpu 1", internalApiKey).status());
+        assertEquals(400, getVerifiedPurchase("ana@example.com", "p".repeat(129), internalApiKey).status());
+        assertEquals(400, getVerifiedPurchase("a".repeat(255) + "@example.com", "cpu-1",
+                internalApiKey).status());
     }
 
     @Test
@@ -670,6 +674,7 @@ class OrderFlowIntegrationTest {
         assertTrue(response.body().contains("\"productId\":\"cpu-1\""));
         assertEquals(401, getInternal("/api/v1/orders/internal/{id}", order.id(), "otra-clave").status());
         assertEquals(404, getInternal("/api/v1/orders/internal/{id}", "no-existe", internalApiKey).status());
+        assertEquals(400, getInternal("/api/v1/orders/internal/{id}", "no existe", internalApiKey).status());
     }
 
     @Test

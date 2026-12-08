@@ -16,9 +16,13 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 @Service
 public class WebhookService {
+
+    private static final int MAX_ID_LENGTH = 128;
+    private static final Pattern ID_PATTERN = Pattern.compile("[A-Za-z0-9._:-]+");
 
     private final PaymentRepository payments;
     private final WebhookEventRepository events;
@@ -48,6 +52,11 @@ public class WebhookService {
                 || request.paymentId() == null || request.paymentId().isBlank()
                 || request.status() == null || request.status().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "webhook incompleto");
+        }
+        requireId(request.eventId(), "eventId");
+        requireId(request.paymentId(), "paymentId");
+        if (request.status().length() > 50) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "estado de pago invalido");
         }
         if (!signatures.isValid(request.paymentId(), requestId, signature)) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "firma invalida");
@@ -89,6 +98,14 @@ public class WebhookService {
     private void reject(Payment payment) {
         if (payment.getStatus() == PaymentStatus.PENDING) {
             payment.reject();
+        }
+    }
+
+    private void requireId(String value, String field) {
+        String trimmed = value.trim();
+        if (!trimmed.equals(value) || trimmed.length() > MAX_ID_LENGTH
+                || !ID_PATTERN.matcher(trimmed).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " inválido");
         }
     }
 }

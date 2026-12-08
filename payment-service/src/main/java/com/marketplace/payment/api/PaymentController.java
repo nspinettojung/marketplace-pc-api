@@ -52,6 +52,10 @@ public class PaymentController {
     public PaymentResponse create(Authentication authentication,
                                   @RequestHeader("Authorization") String authorization,
                                   @RequestBody CreateRequest request) {
+        if (request == null) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "el cuerpo es obligatorio");
+        }
         return toResponse(payments.create(authentication.getName(), authorization,
                 request.orderId(), request.method()));
     }

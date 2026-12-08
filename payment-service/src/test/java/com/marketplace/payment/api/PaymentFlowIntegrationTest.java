@@ -303,6 +303,19 @@ class PaymentFlowIntegrationTest {
     }
 
     @Test
+    void rejectsInvalidIdentifiers() {
+        orders.put(new OrderSnapshot("order-8", "ana@example.com", "PENDING_PAYMENT",
+                new BigDecimal("100000")));
+
+        assertEquals(400, postRaw("ana@example.com",
+                new PaymentController.CreateRequest("order 8", "TRANSFER")).status());
+        assertEquals(400, postRaw("ana@example.com",
+                new PaymentController.CreateRequest("o".repeat(129), "TRANSFER")).status());
+        assertEquals(400, getRaw("pago con espacios", "ana@example.com").status());
+        assertTrue(payments.findAll().isEmpty());
+    }
+
+    @Test
     void returnsPaymentDetailOnlyToItsOwner() {
         orders.put(new OrderSnapshot("order-7", "ana@example.com", "PENDING_PAYMENT",
                 new BigDecimal("200000")));

@@ -125,6 +125,10 @@ public class OrderController {
             @PathVariable("id") String id,
             @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey,
             @RequestBody SubOrderStatusRequest request) {
+        if (request == null) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "el cuerpo es obligatorio");
+        }
         return orders.updateSubOrderStatus(id, request.status(), apiKey);
     }
 

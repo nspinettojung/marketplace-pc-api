@@ -295,13 +295,35 @@ class CompatibilityFlowIntegrationTest {
                 {"cpuId":"","motherboardId":"mobo-am5","rams":[]}""")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value(containsString("obligatorios")));
+
+        validate(request("cpu am5", "mobo-am5", rams(ram("ram-ddr5", 1))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(containsString("cpuId inválido")));
     }
 
     @Test
     void rejectsInvalidRamQuantity() throws Exception {
         validate(request("cpu-am5", "mobo-am5", rams(ram("ram-ddr5", 0))))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value(containsString("mayor a 0")));
+                .andExpect(jsonPath("$.message").value(containsString("entre 1 y 999")));
+
+        validate(request("cpu-am5", "mobo-am5", rams(ram("ram-ddr5", 1000))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(containsString("entre 1 y 999")));
+    }
+
+    @Test
+    void rejectsTooManyRamModules() throws Exception {
+        StringBuilder items = new StringBuilder();
+        for (int index = 0; index < 21; index++) {
+            if (index > 0) {
+                items.append(',');
+            }
+            items.append(ram("ram-" + index, 1));
+        }
+        validate(request("cpu-am5", "mobo-am5", "[" + items + "]"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(containsString("20")));
     }
 
     @Test

@@ -152,6 +152,7 @@ class SellerFlowIntegrationTest {
     void rejectsInvalidSellerData() {
         assertEquals(400, createSeller("ana@example.com", "Ana SA", "123").status());
         assertEquals(400, createSeller("ana@example.com", " ", "20123456789").status());
+        assertEquals(400, createSeller("ana@example.com", "A".repeat(201), "20123456789").status());
         assertEquals(0, sellers.count());
     }
 
@@ -257,6 +258,9 @@ class SellerFlowIntegrationTest {
         assertEquals(400, publish("ana@example.com", "cpu-881", 0, 1).status());
         assertEquals(400, publish("ana@example.com", "cpu-881", 250000, -1).status());
         assertEquals(400, publish("ana@example.com", " ", 250000, 1).status());
+        assertEquals(400, publish("ana@example.com", "cpu 881", 250000, 1).status());
+        assertEquals(400, publish("ana@example.com", "cpu-881", 1_000_000_000, 1).status());
+        assertEquals(400, publish("ana@example.com", "cpu-881", 250000, 1_000_001).status());
         assertTrue(catalog.creates.isEmpty());
     }
 

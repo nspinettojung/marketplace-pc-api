@@ -21,9 +21,17 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Service
 public class CatalogService {
+
+    private static final int MAX_ID_LENGTH = 128;
+    private static final Pattern ID_PATTERN = Pattern.compile("[A-Za-z0-9._:-]+");
+    private static final int MAX_QUANTITY = 999;
+    private static final int MAX_STOCK = 1_000_000;
+    private static final int MAX_BATCH_ITEMS = 100;
+    private static final BigDecimal MAX_PRICE = new BigDecimal("999999999");
 
     public record ComponentSummary(String id, String name, String category,
                                    Map<String, String> specifications,
@@ -77,11 +85,13 @@ public class CatalogService {
     }
 
     public ComponentDetail detail(String id) {
+        requireId(id, "id");
         return products.findById(id).map(this::toDetail)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Componente no encontrado"));
     }
 
     public OfferSnapshot offer(String offerId) {
+        requireId(offerId, "offerId");
         return products.findAll().stream()
                 .flatMap(product -> product.getOffers().stream()
                         .filter(offer -> offer.id().equals(offerId))
@@ -97,9 +107,8 @@ public class CatalogService {
     @Transactional
     public OfferSnapshot decreaseStock(String offerId, int quantity, String apiKey) {
         requireKey(apiKey);
-        if (quantity <= 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "quantity debe ser > 0");
-        }
+        requireId(offerId, "offerId");
+        requireQuantity(quantity);
         Product product = products.findAll().stream()
                 .filter(candidate -> candidate.getOffers().stream()
                         .anyMatch(offer -> offer.id().equals(offerId)))
@@ -170,19 +179,22 @@ public class CatalogService {
     }
 
     private void validateDecreaseBatch(String operationId, List<StockDecrementItem> items) {
-        if (operationId == null || operationId.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "operationId es obligatorio");
-        }
+        requireId(operationId, "operationId");
         if (items == null || items.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "items es obligatorio");
         }
+        if (items.size() > MAX_BATCH_ITEMS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "items no puede superar los " + MAX_BATCH_ITEMS + " elementos");
+        }
         Set<String> offerIds = new HashSet<>();
         for (StockDecrementItem item : items) {
-            if (item == null || item.offerId() == null || item.offerId().isBlank()
-                    || item.quantity() <= 0) {
+            if (item == null) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "ítem de descuento inválido");
             }
+            requireId(item.offerId(), "offerId");
+            requireQuantity(item.quantity());
             if (!offerIds.add(item.offerId())) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "oferta repetida en el descuento");
@@ -201,10 +213,8 @@ public class CatalogService {
     public OfferSnapshot createOffer(String apiKey, String productId, String sellerId,
                                      BigDecimal priceArs, int stock) {
         requireKey(apiKey);
-        if (productId == null || productId.isBlank() || sellerId == null || sellerId.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "productId y sellerId son obligatorios");
-        }
+        requireId(productId, "productId");
+        requireId(sellerId, "sellerId");
         validatePriceAndStock(priceArs, stock);
         Product product = products.findById(productId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
@@ -226,9 +236,8 @@ public class CatalogService {
     public OfferSnapshot updateOffer(String apiKey, String offerId, String sellerId,
                                      BigDecimal priceArs, int stock) {
         requireKey(apiKey);
-        if (sellerId == null || sellerId.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "sellerId es obligatorio");
-        }
+        requireId(offerId, "offerId");
+        requireId(sellerId, "sellerId");
         validatePriceAndStock(priceArs, stock);
         Product product = findProductByOffer(offerId);
         Offer offer = product.getOffers().stream()
@@ -250,6 +259,7 @@ public class CatalogService {
 
     public List<OfferSnapshot> offersBySeller(String apiKey, String sellerId) {
         requireKey(apiKey);
+        requireId(sellerId, "sellerId");
         return products.findAll().stream()
                 .flatMap(product -> product.getOffers().stream()
                         .filter(offer -> offer.sellerId().equals(sellerId))
@@ -276,8 +286,31 @@ public class CatalogService {
         if (priceArs == null || priceArs.compareTo(BigDecimal.ZERO) <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "priceArs debe ser > 0");
         }
-        if (stock < 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "stock no puede ser negativo");
+        if (priceArs.compareTo(MAX_PRICE) > 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "priceArs no puede superar " + MAX_PRICE.toPlainString());
+        }
+        if (stock < 0 || stock > MAX_STOCK) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "stock debe estar entre 0 y " + MAX_STOCK);
+        }
+    }
+
+    private void requireId(String value, String field) {
+        if (value == null || value.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " es obligatorio");
+        }
+        String trimmed = value.trim();
+        if (!trimmed.equals(value) || trimmed.length() > MAX_ID_LENGTH
+                || !ID_PATTERN.matcher(trimmed).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " inválido");
+        }
+    }
+
+    private void requireQuantity(int quantity) {
+        if (quantity < 1 || quantity > MAX_QUANTITY) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "quantity debe estar entre 1 y " + MAX_QUANTITY);
         }
     }
 

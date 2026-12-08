@@ -22,9 +22,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 @Service
 public class ReservationService {
+
+    private static final int MAX_ID_LENGTH = 128;
+    private static final Pattern ID_PATTERN = Pattern.compile("[A-Za-z0-9._:-]+");
+    private static final int MAX_QUANTITY = 999;
+    private static final int MAX_ITEMS = 100;
 
     public record ReserveRequest(String orderId, List<ReservationItem> items) {
     }
@@ -196,6 +202,7 @@ public class ReservationService {
     }
 
     private StockReservation find(String orderId) {
+        requireId(orderId, "orderId");
         return reservations.findById(orderId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "reserva no encontrada"));
@@ -208,20 +215,42 @@ public class ReservationService {
     }
 
     private void validate(ReserveRequest request) {
-        if (request == null || request.orderId() == null || request.orderId().isBlank()
-                || request.items() == null || request.items().isEmpty()) {
+        if (request == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "reserva incompleta");
+        }
+        requireId(request.orderId(), "orderId");
+        if (request.items() == null || request.items().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "reserva incompleta");
+        }
+        if (request.items().size() > MAX_ITEMS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "la reserva no puede superar los " + MAX_ITEMS + " ítems");
         }
         Set<String> offerIds = new HashSet<>();
         for (ReservationItem item : request.items()) {
-            if (item == null || item.offerId() == null || item.offerId().isBlank()
-                    || item.quantity() <= 0) {
+            if (item == null) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ítem de reserva inválido");
+            }
+            requireId(item.offerId(), "offerId");
+            if (item.quantity() < 1 || item.quantity() > MAX_QUANTITY) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "la cantidad debe estar entre 1 y " + MAX_QUANTITY);
             }
             if (!offerIds.add(item.offerId())) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "oferta repetida en la reserva");
             }
+        }
+    }
+
+    private void requireId(String value, String field) {
+        if (value == null || value.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " es obligatorio");
+        }
+        String trimmed = value.trim();
+        if (!trimmed.equals(value) || trimmed.length() > MAX_ID_LENGTH
+                || !ID_PATTERN.matcher(trimmed).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " inválido");
         }
     }
 

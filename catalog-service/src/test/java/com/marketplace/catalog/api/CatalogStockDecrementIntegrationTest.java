@@ -118,6 +118,26 @@ class CatalogStockDecrementIntegrationTest {
                                   {"offerId":"offer-cpu-1","quantity":1}]}"""))
                 .andExpect(status().isBadRequest());
 
+        mockMvc.perform(post("/api/v1/catalog/offers/stock/decrease")
+                        .header("X-Internal-Api-Key", internalApiKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"operationId":"op con espacios","items":[
+                                  {"offerId":"offer-cpu-1","quantity":1}]}"""))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/v1/catalog/offers/stock/decrease")
+                        .header("X-Internal-Api-Key", internalApiKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(batch("op-7", "offer-cpu-1", 1000)))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/v1/catalog/offers/stock/decrease")
+                        .header("X-Internal-Api-Key", internalApiKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(batch("op-8", "offer cpu 1", 1)))
+                .andExpect(status().isBadRequest());
+
         assertStock("offer-cpu-1", 5);
     }
 

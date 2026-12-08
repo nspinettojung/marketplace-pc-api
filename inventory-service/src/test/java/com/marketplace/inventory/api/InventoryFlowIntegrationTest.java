@@ -261,6 +261,12 @@ class InventoryFlowIntegrationTest {
                 request("order-6", "offer-1", 0)).status());
         assertEquals(400, postRaw("/api/v1/inventory/reservations", KEY,
                 new ReservationController.ReserveRequest("order-6b", List.of())).status());
+        assertEquals(400, postRaw("/api/v1/inventory/reservations", KEY,
+                request("order-6c", "offer-1", 1000)).status());
+        assertEquals(400, postRaw("/api/v1/inventory/reservations", KEY,
+                request("order-6d", "offer 1", 1)).status());
+        assertEquals(400, postRaw("/api/v1/inventory/reservations", KEY,
+                request("order 6e", "offer-1", 1)).status());
     }
 
     @Test

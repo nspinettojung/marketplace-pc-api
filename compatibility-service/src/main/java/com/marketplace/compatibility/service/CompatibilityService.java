@@ -8,9 +8,15 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 @Service
 public class CompatibilityService {
+
+    private static final int MAX_ID_LENGTH = 128;
+    private static final Pattern ID_PATTERN = Pattern.compile("[A-Za-z0-9._:-]+");
+    private static final int MAX_RAM_ITEMS = 20;
+    private static final int MAX_QUANTITY = 999;
 
     public record RuleSummary(String code, String severity, String message) {
     }
@@ -32,13 +38,21 @@ public class CompatibilityService {
         if (isBlank(cpuId) || isBlank(motherboardId)) {
             throw new InvalidBuildException("cpuId y motherboardId son obligatorios");
         }
+        requireId(cpuId, "cpuId");
+        requireId(motherboardId, "motherboardId");
         List<RamItem> items = ramItems == null ? List.of() : ramItems;
+        if (items.size() > MAX_RAM_ITEMS) {
+            throw new InvalidBuildException(
+                    "no se pueden validar más de " + MAX_RAM_ITEMS + " módulos de RAM");
+        }
         for (RamItem item : items) {
             if (item == null || isBlank(item.productId())) {
                 throw new InvalidBuildException("cada RAM debe tener productId");
             }
-            if (item.quantity() < 1) {
-                throw new InvalidBuildException("la cantidad de RAM debe ser mayor a 0");
+            requireId(item.productId(), "rams.productId");
+            if (item.quantity() < 1 || item.quantity() > MAX_QUANTITY) {
+                throw new InvalidBuildException(
+                        "la cantidad de RAM debe estar entre 1 y " + MAX_QUANTITY);
             }
         }
 
@@ -97,5 +111,13 @@ public class CompatibilityService {
 
     private boolean isBlank(String value) {
         return value == null || value.isBlank();
+    }
+
+    private void requireId(String value, String field) {
+        String trimmed = value.trim();
+        if (!trimmed.equals(value) || trimmed.length() > MAX_ID_LENGTH
+                || !ID_PATTERN.matcher(trimmed).matches()) {
+            throw new InvalidBuildException(field + " inválido");
+        }
     }
 }

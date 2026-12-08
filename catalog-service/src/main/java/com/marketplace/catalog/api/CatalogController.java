@@ -24,6 +24,8 @@ import java.util.Map;
 public class CatalogController {
 
     private static final int MAX_PAGE_SIZE = 100;
+    private static final int MAX_QUERY_LENGTH = 100;
+    private static final BigDecimal MAX_PRICE = new BigDecimal("999999999");
 
     private final CatalogService catalog;
 
@@ -46,14 +48,32 @@ public class CatalogController {
         if (minPrice != null && maxPrice != null && minPrice.compareTo(maxPrice) > 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "minPrice no puede ser mayor que maxPrice");
         }
+        validatePrice("minPrice", minPrice);
+        validatePrice("maxPrice", maxPrice);
+        if (q != null && q.length() > MAX_QUERY_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "q no puede superar los " + MAX_QUERY_LENGTH + " caracteres");
+        }
         Map<String, String> filters = new HashMap<>();
         params.forEach((key, value) -> {
             if (!key.equals("page") && !key.equals("size") && !key.equals("q")
                     && !key.equals("minPrice") && !key.equals("maxPrice")) {
+                if (key.length() > MAX_QUERY_LENGTH
+                        || (value != null && value.length() > MAX_QUERY_LENGTH)) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "filtro inválido: " + key);
+                }
                 filters.put(key, value);
             }
         });
         return catalog.list(page, size, filters, q, minPrice, maxPrice);
+    }
+
+    private void validatePrice(String field, BigDecimal value) {
+        if (value != null && (value.signum() < 0 || value.compareTo(MAX_PRICE) > 0)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    field + " debe estar entre 0 y " + MAX_PRICE.toPlainString());
+        }
     }
 
     @GetMapping("/components/{id}")
@@ -78,6 +98,7 @@ public class CatalogController {
             @PathVariable(name = "offerId") String offerId,
             @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey,
             @RequestBody DecreaseStockRequest request) {
+        requireBody(request);
         return catalog.decreaseStock(offerId, request.quantity(), apiKey);
     }
 
@@ -85,6 +106,7 @@ public class CatalogController {
     public List<CatalogService.OfferSnapshot> decreaseStockBatch(
             @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey,
             @RequestBody DecreaseStockBatchRequest request) {
+        requireBody(request);
         return catalog.decreaseStockBatch(request.operationId(), request.items(), apiKey);
     }
 
@@ -97,6 +119,7 @@ public class CatalogController {
     public CatalogService.OfferSnapshot createOffer(
             @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey,
             @RequestBody CreateOfferRequest request) {
+        requireBody(request);
         return catalog.createOffer(apiKey, request.productId(), request.sellerId(),
                 request.priceArs(), request.stock());
     }
@@ -109,6 +132,7 @@ public class CatalogController {
             @PathVariable(name = "offerId") String offerId,
             @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey,
             @RequestBody UpdateOfferRequest request) {
+        requireBody(request);
         return catalog.updateOffer(apiKey, offerId, request.sellerId(),
                 request.priceArs(), request.stock());
     }
@@ -118,5 +142,11 @@ public class CatalogController {
             @PathVariable(name = "sellerId") String sellerId,
             @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey) {
         return catalog.offersBySeller(apiKey, sellerId);
+    }
+
+    private void requireBody(Object body) {
+        if (body == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "el cuerpo es obligatorio");
+        }
     }
 }

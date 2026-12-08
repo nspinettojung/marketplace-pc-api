@@ -18,9 +18,13 @@ import java.time.temporal.ChronoUnit;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Service
 public class PaymentService {
+
+    private static final int MAX_ID_LENGTH = 128;
+    private static final Pattern ID_PATTERN = Pattern.compile("[A-Za-z0-9._:-]+");
 
     private final PaymentRepository payments;
     private final OrderClient orders;
@@ -46,9 +50,7 @@ public class PaymentService {
 
     @Transactional
     public Payment create(String buyerEmail, String authorization, String orderId, String rawMethod) {
-        if (orderId == null || orderId.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "orderId es obligatorio");
-        }
+        requireId(orderId, "orderId");
         PaymentMethod method = method(rawMethod);
         OrderSnapshot order = orders.order(orderId, authorization);
         if (order == null) {
@@ -84,6 +86,7 @@ public class PaymentService {
 
     @Transactional(readOnly = true)
     public Payment get(String buyerEmail, String id) {
+        requireId(id, "id");
         Payment payment = payments.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "pago no encontrado"));
         if (!payment.getBuyerEmail().equals(buyerEmail)) {
@@ -100,6 +103,17 @@ public class PaymentService {
             return PaymentMethod.valueOf(rawMethod.toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException exception) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "método de pago inválido");
+        }
+    }
+
+    private void requireId(String value, String field) {
+        if (value == null || value.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " es obligatorio");
+        }
+        String trimmed = value.trim();
+        if (!trimmed.equals(value) || trimmed.length() > MAX_ID_LENGTH
+                || !ID_PATTERN.matcher(trimmed).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " inválido");
         }
     }
 }

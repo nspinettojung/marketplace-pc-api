@@ -134,6 +134,13 @@ class ReviewFlowIntegrationTest {
                                 {"productId":"cpu-1","rating":6,"comment":"Mal"}
                                 """))
                 .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/v1/reviews")
+                        .header("Authorization", "Bearer " + token("ana@example.com"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"productId\":\"" + "p".repeat(129)
+                                + "\",\"rating\":5,\"comment\":\"Bien\"}"))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

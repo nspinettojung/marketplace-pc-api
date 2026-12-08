@@ -17,6 +17,8 @@ import java.util.UUID;
 @Service
 public class ReviewService {
 
+    private static final int MAX_ID_LENGTH = 128;
+
     public record ProductReviews(List<Review> items, long total, int page, int size,
                                  double averageRating) {
     }
@@ -92,7 +94,12 @@ public class ReviewService {
         if (value == null || value.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
         }
-        return value.trim();
+        String trimmed = value.trim();
+        if (trimmed.length() > MAX_ID_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "productId no puede superar los " + MAX_ID_LENGTH + " caracteres");
+        }
+        return trimmed;
     }
 
     private String normalizeComment(String comment) {

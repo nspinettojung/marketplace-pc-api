@@ -26,6 +26,10 @@ public class WebhookController {
     public ShipmentView tracking(
             @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey,
             @RequestBody TrackingWebhook request) {
+        if (request == null) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "el cuerpo es obligatorio");
+        }
         return shipments.webhook(apiKey, request.eventId(), request.trackingNumber(),
                 request.status(), request.description());
     }

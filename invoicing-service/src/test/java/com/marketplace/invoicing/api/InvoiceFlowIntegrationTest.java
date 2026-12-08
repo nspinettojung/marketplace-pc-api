@@ -244,6 +244,8 @@ class InvoiceFlowIntegrationTest {
     @Test
     void forbidsBuyerToListAnotherBuyersOrder() {
         assertEquals(403, buyerInvoicesRaw("beto@example.com", ORDER_ID).status());
+        assertEquals(400, buyerInvoicesRaw("ana@example.com", "orden con espacios").status());
+        assertEquals(400, buyerInvoicesRaw("ana@example.com", "o".repeat(129)).status());
     }
 
     @Test

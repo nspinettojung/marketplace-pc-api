@@ -28,9 +28,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Service
 public class OrderService {
+
+    private static final int MAX_ID_LENGTH = 128;
+    private static final Pattern ID_PATTERN = Pattern.compile("[A-Za-z0-9._:-]+");
+    private static final int MAX_EMAIL_LENGTH = 254;
 
     private final OrderRepository orders;
     private final CheckoutIdempotencyRepository idempotency;
@@ -162,6 +167,7 @@ public class OrderService {
     }
 
     public Order detail(String buyerEmail, String id) {
+        requireId(id, "id");
         Order order = orders.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "orden no encontrada"));
         if (!order.getBuyerEmail().equals(buyerEmail)) {
@@ -206,6 +212,7 @@ public class OrderService {
     }
 
     private Order find(String id) {
+        requireId(id, "id");
         return orders.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "orden no encontrada"));
     }
@@ -247,9 +254,10 @@ public class OrderService {
         if (buyerEmail == null || buyerEmail.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "buyerEmail es obligatorio");
         }
-        if (productId == null || productId.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "productId es obligatorio");
+        if (buyerEmail.trim().length() > MAX_EMAIL_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "buyerEmail inválido");
         }
+        requireId(productId, "productId");
         for (Order order : orders.findByBuyerEmail(buyerEmail.trim())) {
             for (SubOrder subOrder : order.getSubOrders()) {
                 if (subOrder.getStatus() != OrderStatus.DELIVERED) {
@@ -307,6 +315,7 @@ public class OrderService {
     }
 
     private Order findBySubOrder(String subOrderId) {
+        requireId(subOrderId, "subOrderId");
         return orders.findBySubOrderId(subOrderId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "suborden no encontrada"));
@@ -352,6 +361,17 @@ public class OrderService {
     private void requireInternalKey(String apiKey) {
         if (apiKey == null || !apiKey.equals(internalApiKey)) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "clave interna inválida");
+        }
+    }
+
+    private void requireId(String value, String field) {
+        if (value == null || value.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " es obligatorio");
+        }
+        String trimmed = value.trim();
+        if (!trimmed.equals(value) || trimmed.length() > MAX_ID_LENGTH
+                || !ID_PATTERN.matcher(trimmed).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " inválido");
         }
     }
 

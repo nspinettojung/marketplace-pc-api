@@ -116,11 +116,25 @@ class CartFlowIntegrationTest {
 
         assertEquals(400, addItemStatus(cartId, "offer-1", 0));
         assertEquals(400, addItemStatus(cartId, "offer-1", -3));
+        assertEquals(400, addItemStatus(cartId, "offer-1", 1000));
 
         CartController.CartResponse cart = http.get()
                 .uri("/api/v1/carts/{id}", cartId)
                 .retrieve().body(CartController.CartResponse.class);
         assertEquals(0, cart.items().size());
+    }
+
+    @Test
+    void rejectsInvalidOfferIdAndTooManyLines() {
+        String cartId = createCart().id();
+        assertEquals(400, addItemStatus(cartId, "offer 1", 1));
+        assertEquals(400, addItemStatus(cartId, "o".repeat(129), 1));
+
+        CartController.AddItemRequest[] tooMany = new CartController.AddItemRequest[101];
+        for (int index = 0; index < tooMany.length; index++) {
+            tooMany[index] = new CartController.AddItemRequest("offer-" + index, 1);
+        }
+        assertEquals(400, replaceOwnStatus(token("ana@example.com"), tooMany));
     }
 
     @Test

@@ -22,9 +22,16 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Service
 public class ShipmentService {
+
+    private static final int MAX_ID_LENGTH = 128;
+    private static final Pattern ID_PATTERN = Pattern.compile("[A-Za-z0-9._:-]+");
+    private static final int MAX_TEXT_LENGTH = 200;
+    private static final int MAX_CARRIER_LENGTH = 100;
+    private static final int MAX_DESCRIPTION_LENGTH = 500;
 
     private final ShipmentRepository shipments;
     private final ProcessedWebhookEventRepository webhookEvents;
@@ -53,15 +60,21 @@ public class ShipmentService {
         if (isBlank(input.subOrderId())) {
             throw new InvalidShipmentException("subOrderId es obligatorio");
         }
+        requireId(input.subOrderId(), "subOrderId");
         if (isBlank(input.recipientName())) {
             throw new InvalidShipmentException("recipientName es obligatorio");
         }
+        requireMaxLength(input.recipientName().trim(), "recipientName", MAX_TEXT_LENGTH);
         validateDestination(input.destination());
         if (input.packageInfo() == null) {
             throw new InvalidShipmentException("packageInfo es obligatorio");
         }
         if (isBlank(input.carrier())) {
             throw new InvalidShipmentException("carrier es obligatorio");
+        }
+        requireMaxLength(input.carrier().trim(), "carrier", MAX_CARRIER_LENGTH);
+        if (input.pickupAddress() != null) {
+            requireMaxLength(input.pickupAddress().trim(), "pickupAddress", MAX_TEXT_LENGTH);
         }
 
         SellerSnapshot seller = sellers.me(authorization);
@@ -124,6 +137,7 @@ public class ShipmentService {
     }
 
     public ShipmentView bySubOrder(String email, String subOrderId) {
+        requireId(subOrderId, "subOrderId");
         Shipment shipment = shipments.findBySubOrderId(subOrderId)
                 .orElseThrow(() -> new ShipmentNotFoundException(subOrderId));
         requireAccess(email, shipment);
@@ -144,6 +158,9 @@ public class ShipmentService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "solo el vendedor puede actualizar el envío");
         }
+        if (description != null) {
+            requireMaxLength(description.trim(), "description", MAX_DESCRIPTION_LENGTH);
+        }
         applyStatus(shipment, parseStatus(status), description);
         return view(shipments.save(shipment));
     }
@@ -155,6 +172,11 @@ public class ShipmentService {
         if (isBlank(eventId) || isBlank(trackingNumber) || isBlank(status)) {
             throw new InvalidShipmentException(
                     "eventId, trackingNumber y status son obligatorios");
+        }
+        requireId(eventId, "eventId");
+        requireId(trackingNumber, "trackingNumber");
+        if (description != null) {
+            requireMaxLength(description.trim(), "description", MAX_DESCRIPTION_LENGTH);
         }
         Shipment shipment = shipments.findByTrackingNumber(trackingNumber)
                 .orElseThrow(() -> new ShipmentNotFoundException(trackingNumber));
@@ -168,6 +190,7 @@ public class ShipmentService {
     }
 
     public PublicTracking tracking(String trackingNumber) {
+        requireId(trackingNumber, "trackingNumber");
         Shipment shipment = shipments.findByTrackingNumber(trackingNumber)
                 .orElseThrow(() -> new ShipmentNotFoundException(trackingNumber));
         return new PublicTracking(shipment.getTrackingNumber(), shipment.getCarrier(),
@@ -248,11 +271,34 @@ public class ShipmentService {
             throw new InvalidShipmentException(
                     "destination requiere postalCode, street, city y province");
         }
+        requireMaxLength(destination.postalCode().trim(), "destination.postalCode", MAX_TEXT_LENGTH);
+        requireMaxLength(destination.street().trim(), "destination.street", MAX_TEXT_LENGTH);
+        requireMaxLength(destination.city().trim(), "destination.city", MAX_TEXT_LENGTH);
+        requireMaxLength(destination.province().trim(), "destination.province", MAX_TEXT_LENGTH);
     }
 
     private Shipment find(String id) {
+        requireId(id, "id");
         return shipments.findById(id)
                 .orElseThrow(() -> new ShipmentNotFoundException(id));
+    }
+
+    private void requireId(String value, String field) {
+        if (isBlank(value)) {
+            throw new InvalidShipmentException(field + " es obligatorio");
+        }
+        String trimmed = value.trim();
+        if (!trimmed.equals(value) || trimmed.length() > MAX_ID_LENGTH
+                || !ID_PATTERN.matcher(trimmed).matches()) {
+            throw new InvalidShipmentException(field + " inválido");
+        }
+    }
+
+    private void requireMaxLength(String value, String field, int max) {
+        if (value != null && value.length() > max) {
+            throw new InvalidShipmentException(
+                    field + " no puede superar los " + max + " caracteres");
+        }
     }
 
     private void requireAccess(String email, Shipment shipment) {

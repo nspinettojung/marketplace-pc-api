@@ -153,5 +153,20 @@ class CatalogSearchIntegrationTest {
         mockMvc.perform(get("/api/v1/catalog/components")
                         .param("minPrice", "500000").param("maxPrice", "100000"))
                 .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/v1/catalog/components").param("minPrice", "-1"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/v1/catalog/components").param("maxPrice", "1000000000"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void rejectsOversizedQueryAndFilters() throws Exception {
+        mockMvc.perform(get("/api/v1/catalog/components").param("q", "x".repeat(101)))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/v1/catalog/components").param("socket", "x".repeat(101)))
+                .andExpect(status().isBadRequest());
     }
 }

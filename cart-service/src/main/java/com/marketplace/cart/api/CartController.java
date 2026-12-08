@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -58,7 +59,10 @@ public class CartController {
     @PutMapping("/carts")
     public CartResponse replace(Authentication authentication,
                                 @RequestBody ReplaceCartRequest request) {
-        List<CartService.CartLine> lines = request == null || request.items() == null
+        if (request == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "el cuerpo es obligatorio");
+        }
+        List<CartService.CartLine> lines = request.items() == null
                 ? List.of()
                 : request.items().stream()
                         .map(item -> new CartService.CartLine(item.offerId(), item.quantity()))
@@ -75,6 +79,9 @@ public class CartController {
     public CartResponse addItem(@PathVariable(name = "id") String id,
                                 @RequestBody AddItemRequest request,
                                 Authentication authentication) {
+        if (request == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "el cuerpo es obligatorio");
+        }
         return toResponse(carts.addItem(id, request.offerId(), request.quantity(), actor(authentication)));
     }
 
@@ -83,6 +90,9 @@ public class CartController {
                                    @PathVariable(name = "offerId") String offerId,
                                    @RequestBody UpdateQuantityRequest request,
                                    Authentication authentication) {
+        if (request == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "el cuerpo es obligatorio");
+        }
         return toResponse(carts.changeQuantity(id, offerId, request.quantity(), actor(authentication)));
     }
 

@@ -16,9 +16,15 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Service
 public class CartService {
+
+    private static final int MAX_ID_LENGTH = 128;
+    private static final Pattern ID_PATTERN = Pattern.compile("[A-Za-z0-9._:-]+");
+    private static final int MAX_QUANTITY = 999;
+    private static final int MAX_LINES = 100;
 
     public record CartLine(String offerId, int quantity) {
     }
@@ -48,6 +54,7 @@ public class CartService {
     }
 
     public Cart get(String id) {
+        requireId(id, "id");
         return carts.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Carrito no encontrado"));
     }
@@ -73,9 +80,8 @@ public class CartService {
 
     public Cart addItem(String cartId, String offerId, int quantity, String actorEmail) {
         Cart cart = getForActor(cartId, actorEmail);
-        if (quantity < 1) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "la cantidad debe ser mayor a 0");
-        }
+        requireId(offerId, "offerId");
+        requireQuantity(quantity);
         OfferSnapshot offer = offerAvailable(offerId);
         int current = cart.findItem(offerId).map(CartItem::getQuantity).orElse(0);
         if (current + quantity > offer.stock()) {
@@ -90,9 +96,8 @@ public class CartService {
 
     public Cart changeQuantity(String cartId, String offerId, int quantity, String actorEmail) {
         Cart cart = getForActor(cartId, actorEmail);
-        if (quantity < 1) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "la cantidad debe ser mayor a 0");
-        }
+        requireId(offerId, "offerId");
+        requireQuantity(quantity);
         CartItem item = cart.findItem(offerId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Ítem no encontrado"));
         OfferSnapshot offer = offerAvailable(offerId);
@@ -105,6 +110,7 @@ public class CartService {
 
     public void removeItem(String cartId, String offerId, String actorEmail) {
         Cart cart = getForActor(cartId, actorEmail);
+        requireId(offerId, "offerId");
         CartItem item = cart.findItem(offerId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Ítem no encontrado"));
         cart.removeItem(item);
@@ -167,13 +173,18 @@ public class CartService {
         if (lines == null || lines.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "el carrito no puede quedar vacío");
         }
+        if (lines.size() > MAX_LINES) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "el carrito no puede superar los " + MAX_LINES + " ítems");
+        }
         Set<String> offerIds = new HashSet<>();
         List<CartItem> items = new ArrayList<>();
         for (CartLine line : lines) {
-            if (line == null || line.offerId() == null || line.offerId().isBlank()
-                    || line.quantity() < 1) {
+            if (line == null) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ítem de carrito inválido");
             }
+            requireId(line.offerId(), "offerId");
+            requireQuantity(line.quantity());
             if (!offerIds.add(line.offerId())) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "oferta repetida en el carrito");
@@ -206,5 +217,23 @@ public class CartService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "la oferta no está disponible");
         }
         return offer;
+    }
+
+    private void requireId(String value, String field) {
+        if (value == null || value.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " es obligatorio");
+        }
+        String trimmed = value.trim();
+        if (!trimmed.equals(value) || trimmed.length() > MAX_ID_LENGTH
+                || !ID_PATTERN.matcher(trimmed).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " inválido");
+        }
+    }
+
+    private void requireQuantity(int quantity) {
+        if (quantity < 1 || quantity > MAX_QUANTITY) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "la cantidad debe estar entre 1 y " + MAX_QUANTITY);
+        }
     }
 }

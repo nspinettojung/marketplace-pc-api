@@ -71,6 +71,10 @@ public class ShipmentController {
     @PatchMapping("/{id}/status")
     public ShipmentView updateStatus(Authentication authentication, @PathVariable("id") String id,
                                      @RequestBody StatusRequest request) {
+        if (request == null) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "el cuerpo es obligatorio");
+        }
         return shipments.updateStatus(authentication.getName(), id, request.status(),
                 request.description());
     }

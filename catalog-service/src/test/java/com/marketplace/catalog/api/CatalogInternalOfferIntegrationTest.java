@@ -100,6 +100,24 @@ class CatalogInternalOfferIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(offerJson(" ", 250000, 1)))
                 .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/v1/catalog/offers")
+                        .header("X-Internal-Api-Key", internalApiKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(offerJson("seller-9", 1_000_000_000L, 1)))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/v1/catalog/offers")
+                        .header("X-Internal-Api-Key", internalApiKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(offerJson("seller-9", 250000, 1_000_001)))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/v1/catalog/offers")
+                        .header("X-Internal-Api-Key", internalApiKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(offerJson("seller 9", 250000, 1)))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

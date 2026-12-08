@@ -45,5 +45,22 @@ class IdentityValidationIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"nuevo@example.com\",\"password\":\"\"}"))
                 .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"corto@example.com\",\"password\":\"corta12\"}"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"larga@example.com\",\"password\":\""
+                                + "x".repeat(73) + "\"}"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + "a".repeat(250) + "@example.com\","
+                                + "\"password\":\"secreto123\"}"))
+                .andExpect(status().isBadRequest());
     }
 }

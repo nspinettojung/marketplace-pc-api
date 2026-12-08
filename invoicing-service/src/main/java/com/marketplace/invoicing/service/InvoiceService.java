@@ -28,11 +28,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Service
 public class InvoiceService {
 
     private static final long CAE_VALIDITY_DAYS = 10;
+    private static final int MAX_ID_LENGTH = 128;
+    private static final Pattern ID_PATTERN = Pattern.compile("[A-Za-z0-9._:-]+");
 
     private final InvoiceRepository invoices;
     private final InvoiceNumberSequenceRepository sequences;
@@ -155,6 +158,7 @@ public class InvoiceService {
 
     @Transactional(readOnly = true)
     public Invoice get(String requesterEmail, String invoiceId) {
+        requireId(invoiceId, "invoiceId");
         Invoice invoice = invoices.findById(invoiceId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "factura no encontrada"));
@@ -252,7 +256,24 @@ public class InvoiceService {
         if (value == null || value.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
         }
-        return value.trim();
+        String trimmed = value.trim();
+        if (!trimmed.equals(value) || trimmed.length() > MAX_ID_LENGTH
+                || !ID_PATTERN.matcher(trimmed).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, message.replace(
+                    "es obligatorio", "inválido"));
+        }
+        return trimmed;
+    }
+
+    private void requireId(String value, String field) {
+        if (value == null || value.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " es obligatorio");
+        }
+        String trimmed = value.trim();
+        if (!trimmed.equals(value) || trimmed.length() > MAX_ID_LENGTH
+                || !ID_PATTERN.matcher(trimmed).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " inválido");
+        }
     }
 
     private void requireInternalKey(String apiKey) {

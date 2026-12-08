@@ -17,9 +17,17 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Service
 public class SellerService {
+
+    private static final int MAX_ID_LENGTH = 128;
+    private static final Pattern ID_PATTERN = Pattern.compile("[A-Za-z0-9._:-]+");
+    private static final int MAX_LEGAL_NAME = 200;
+    private static final int MAX_BATCH_IDS = 100;
+    private static final int MAX_STOCK = 1_000_000;
+    private static final BigDecimal MAX_PRICE = new BigDecimal("999999999");
 
     private final SellerRepository sellers;
     private final CatalogClient catalog;
@@ -37,6 +45,11 @@ public class SellerService {
         if (legalName == null || legalName.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "la razón social es obligatoria");
         }
+        String normalizedName = legalName.trim();
+        if (normalizedName.length() > MAX_LEGAL_NAME) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "la razón social no puede superar los " + MAX_LEGAL_NAME + " caracteres");
+        }
         if (cuit == null || !cuit.matches("^\\d{11}$")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "el CUIT debe tener 11 dígitos");
@@ -48,7 +61,7 @@ public class SellerService {
         if (sellers.existsByCuit(cuit)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "el CUIT ya está registrado");
         }
-        return sellers.save(new Seller(UUID.randomUUID().toString(), email, legalName, cuit,
+        return sellers.save(new Seller(UUID.randomUUID().toString(), email, normalizedName, cuit,
                 Instant.now()));
     }
 
@@ -81,6 +94,11 @@ public class SellerService {
         if (parsed.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ids es obligatorio");
         }
+        if (parsed.size() > MAX_BATCH_IDS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "ids no puede superar los " + MAX_BATCH_IDS + " elementos");
+        }
+        parsed.forEach(id -> requireId(id, "ids"));
         return sellers.findAllById(parsed);
     }
 
@@ -94,9 +112,7 @@ public class SellerService {
 
     public OfferSnapshot publishOffer(String email, String productId, BigDecimal priceArs, int stock) {
         Seller seller = requireApproved(email);
-        if (productId == null || productId.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "productId es obligatorio");
-        }
+        requireId(productId, "productId");
         validatePriceAndStock(priceArs, stock);
         try {
             return catalog.createOffer(seller.getId(), productId, priceArs, stock);
@@ -108,6 +124,7 @@ public class SellerService {
 
     public OfferSnapshot updateOffer(String email, String offerId, BigDecimal priceArs, int stock) {
         Seller seller = requireApproved(email);
+        requireId(offerId, "offerId");
         validatePriceAndStock(priceArs, stock);
         try {
             return catalog.updateOffer(seller.getId(), offerId, priceArs, stock);
@@ -140,15 +157,32 @@ public class SellerService {
         if (priceArs == null || priceArs.compareTo(BigDecimal.ZERO) <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "priceArs debe ser > 0");
         }
-        if (stock < 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "stock no puede ser negativo");
+        if (priceArs.compareTo(MAX_PRICE) > 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "priceArs no puede superar " + MAX_PRICE.toPlainString());
+        }
+        if (stock < 0 || stock > MAX_STOCK) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "stock debe estar entre 0 y " + MAX_STOCK);
         }
     }
 
     private Seller find(String sellerId) {
+        requireId(sellerId, "sellerId");
         return sellers.findById(sellerId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "vendedor no encontrado"));
+    }
+
+    private void requireId(String value, String field) {
+        if (value == null || value.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " es obligatorio");
+        }
+        String trimmed = value.trim();
+        if (!trimmed.equals(value) || trimmed.length() > MAX_ID_LENGTH
+                || !ID_PATTERN.matcher(trimmed).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " inválido");
+        }
     }
 
     private void requireKey(String apiKey) {

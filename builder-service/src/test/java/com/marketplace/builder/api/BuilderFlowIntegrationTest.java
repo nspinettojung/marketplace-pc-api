@@ -437,6 +437,35 @@ class BuilderFlowIntegrationTest {
                 json("Mi PC", "cpu-1", "mobo-1", "[" + ram("ram-1", 1) + "," + ram("ram-1", 1) + "]", null, null));
         assertEquals(400, duplicateRam.status());
         assertTrue(duplicateRam.body().contains("duplicada"));
+
+        RawResponse longName = postBuild("ana@example.com",
+                json("N".repeat(121), "cpu-1", "mobo-1", ram("ram-1", 1), null, null));
+        assertEquals(400, longName.status());
+
+        RawResponse zeroQuantity = postBuild("ana@example.com",
+                json("Mi PC", "cpu-1", "mobo-1", ram("ram-1", 0), null, null));
+        assertEquals(400, zeroQuantity.status());
+
+        RawResponse hugeQuantity = postBuild("ana@example.com",
+                json("Mi PC", "cpu-1", "mobo-1", ram("ram-1", 1000), null, null));
+        assertEquals(400, hugeQuantity.status());
+
+        RawResponse invalidId = postBuild("ana@example.com",
+                json("Mi PC", "cpu 1", "mobo-1", ram("ram-1", 1), null, null));
+        assertEquals(400, invalidId.status());
+
+        StringBuilder manyRams = new StringBuilder("[");
+        for (int index = 0; index < 21; index++) {
+            if (index > 0) {
+                manyRams.append(',');
+            }
+            manyRams.append(ram("ram-" + index, 1));
+        }
+        manyRams.append(']');
+        RawResponse tooManyRams = postBuild("ana@example.com",
+                json("Mi PC", "cpu-1", "mobo-1", manyRams.toString(), null, null));
+        assertEquals(400, tooManyRams.status());
+        assertTrue(tooManyRams.body().contains("20"));
     }
 
     @Test

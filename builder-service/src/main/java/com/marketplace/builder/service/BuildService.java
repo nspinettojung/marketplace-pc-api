@@ -26,9 +26,16 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Service
 public class BuildService {
+
+    private static final int MAX_ID_LENGTH = 128;
+    private static final Pattern ID_PATTERN = Pattern.compile("[A-Za-z0-9._:-]+");
+    private static final int MAX_NAME_LENGTH = 120;
+    private static final int MAX_RAM_ITEMS = 20;
+    private static final int MAX_QUANTITY = 999;
 
     private record Resolved(CatalogComponent cpu, CatalogComponent motherboard,
                             CatalogComponent gpu, CatalogComponent psu,
@@ -125,6 +132,7 @@ public class BuildService {
     }
 
     public BuildView shared(String shareToken) {
+        requireText(shareToken, "shareToken");
         Build build = builds.findByShareToken(shareToken)
                 .filter(candidate -> candidate.getVisibility() == Visibility.PUBLIC)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
@@ -241,6 +249,7 @@ public class BuildService {
     }
 
     private Build findOwn(String ownerEmail, String buildId) {
+        requireId(buildId, "id");
         Build build = builds.findById(buildId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "Build no encontrada"));
@@ -269,21 +278,56 @@ public class BuildService {
         if (isBlank(input.name())) {
             throw new InvalidBuildException("name es obligatorio");
         }
+        String name = input.name().trim();
+        if (name.length() > MAX_NAME_LENGTH) {
+            throw new InvalidBuildException(
+                    "name no puede superar los " + MAX_NAME_LENGTH + " caracteres");
+        }
         if (isBlank(input.cpuId()) || isBlank(input.motherboardId())) {
             throw new InvalidBuildException("cpuId y motherboardId son obligatorios");
         }
+        requireId(input.cpuId(), "cpuId");
+        requireId(input.motherboardId(), "motherboardId");
+        if (!isBlank(input.gpuId())) {
+            requireId(input.gpuId(), "gpuId");
+        }
+        if (!isBlank(input.psuId())) {
+            requireId(input.psuId(), "psuId");
+        }
         List<BuildInput.RamInput> rams = input.rams() == null ? List.of() : input.rams();
+        if (rams.size() > MAX_RAM_ITEMS) {
+            throw new InvalidBuildException(
+                    "no se pueden agregar más de " + MAX_RAM_ITEMS + " módulos de RAM");
+        }
         Set<String> seen = new HashSet<>();
         for (BuildInput.RamInput ram : rams) {
             if (ram == null || isBlank(ram.productId())) {
                 throw new InvalidBuildException("cada RAM debe tener productId");
             }
-            if (ram.quantity() < 1) {
-                throw new InvalidBuildException("la cantidad de RAM debe ser mayor a 0");
+            requireId(ram.productId(), "rams.productId");
+            if (ram.quantity() < 1 || ram.quantity() > MAX_QUANTITY) {
+                throw new InvalidBuildException(
+                        "la cantidad de RAM debe estar entre 1 y " + MAX_QUANTITY);
             }
             if (!seen.add(ram.productId())) {
                 throw new InvalidBuildException("RAM duplicada: " + ram.productId());
             }
+        }
+    }
+
+    private void requireId(String value, String field) {
+        requireText(value, field);
+        if (value.trim().length() > MAX_ID_LENGTH || !ID_PATTERN.matcher(value.trim()).matches()) {
+            throw new InvalidBuildException(field + " inválido");
+        }
+    }
+
+    private void requireText(String value, String field) {
+        if (isBlank(value)) {
+            throw new InvalidBuildException(field + " es obligatorio");
+        }
+        if (value.length() > MAX_ID_LENGTH) {
+            throw new InvalidBuildException(field + " inválido");
         }
     }
 

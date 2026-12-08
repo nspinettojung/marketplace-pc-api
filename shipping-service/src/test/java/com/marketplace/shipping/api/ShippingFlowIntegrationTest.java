@@ -250,6 +250,27 @@ class ShippingFlowIntegrationTest {
     }
 
     @Test
+    void rejectsInvalidShipmentTextsAndIdentifiers() {
+        assertEquals(400, createShipment("seller1@marketplace.test", "sub 1",
+                "CORREO_ARGENTINO", null).status());
+
+        String longRecipient = shipmentBody("sub-1", "CORREO_ARGENTINO", null)
+                .replace("Ana Perez", "A".repeat(201));
+        assertEquals(400, post("/api/v1/shipping/shipments", longRecipient,
+                token("seller1@marketplace.test")).status());
+
+        String longStreet = shipmentBody("sub-1", "CORREO_ARGENTINO", null)
+                .replace("Av. Corrientes 1234", "C".repeat(201));
+        assertEquals(400, post("/api/v1/shipping/shipments", longStreet,
+                token("seller1@marketplace.test")).status());
+
+        assertEquals(400, get("/api/v1/shipping/shipments/by-sub-order/por suborden",
+                token("ana@example.com")).status());
+
+        assertTrue(shipments.findAll().isEmpty());
+    }
+
+    @Test
     void downloadsLabelPdfForBuyerAndSeller() {
         String id = id(createShipment("seller1@marketplace.test", "sub-1",
                 "CORREO_ARGENTINO", null));
