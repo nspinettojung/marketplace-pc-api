@@ -1,4 +1,4 @@
-﻿services:
+services:
   postgres:
     image: postgres:17
     environment:
@@ -23,7 +23,7 @@
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/identity_db
       SPRING_DATASOURCE_USERNAME: marketplace
       SPRING_DATASOURCE_PASSWORD: marketplace
-      JWT_SECRET: ${JWT_SECRET:-clave-de-desarrollo-para-firmar-jwt-cambiar-en-produccion-1234567890}
+      JWT_SECRET: ${JWT_SECRET:?definir JWT_SECRET en .env}
     ports: ["8080:8080"]
     depends_on: { postgres: { condition: service_healthy } }
 
@@ -34,7 +34,7 @@
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/catalog_db
       SPRING_DATASOURCE_USERNAME: marketplace
       SPRING_DATASOURCE_PASSWORD: marketplace
-      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-clave-interna-para-desarrollo-1234567890}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?definir INTERNAL_API_KEY en .env}
     ports: ["8081:8081"]
     depends_on: { postgres: { condition: service_healthy } }
 
@@ -45,7 +45,7 @@
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/cart_db
       SPRING_DATASOURCE_USERNAME: marketplace
       SPRING_DATASOURCE_PASSWORD: marketplace
-      JWT_SECRET: ${JWT_SECRET:-clave-de-desarrollo-para-firmar-jwt-cambiar-en-produccion-1234567890}
+      JWT_SECRET: ${JWT_SECRET:?definir JWT_SECRET en .env}
       CATALOG_URL: http://catalog-service:8081
     ports: ["8082:8082"]
     depends_on: { postgres: { condition: service_healthy } }
@@ -57,8 +57,8 @@
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/order_db
       SPRING_DATASOURCE_USERNAME: marketplace
       SPRING_DATASOURCE_PASSWORD: marketplace
-      JWT_SECRET: ${JWT_SECRET:-clave-de-desarrollo-para-firmar-jwt-cambiar-en-produccion-1234567890}
-      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-clave-interna-para-desarrollo-1234567890}
+      JWT_SECRET: ${JWT_SECRET:?definir JWT_SECRET en .env}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?definir INTERNAL_API_KEY en .env}
       CART_URL: http://cart-service:8082
       CATALOG_URL: http://catalog-service:8081
       INVENTORY_URL: http://inventory-service:8085
@@ -72,12 +72,12 @@
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/payment_db
       SPRING_DATASOURCE_USERNAME: marketplace
       SPRING_DATASOURCE_PASSWORD: marketplace
-      JWT_SECRET: ${JWT_SECRET:-clave-de-desarrollo-para-firmar-jwt-cambiar-en-produccion-1234567890}
-      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-clave-interna-para-desarrollo-1234567890}
+      JWT_SECRET: ${JWT_SECRET:?definir JWT_SECRET en .env}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?definir INTERNAL_API_KEY en .env}
       ORDER_URL: http://order-service:8083
       INVENTORY_URL: http://inventory-service:8085
       INVOICING_URL: http://invoicing-service:8091
-      MERCADOPAGO_WEBHOOK_SECRET: ${MERCADOPAGO_WEBHOOK_SECRET:-clave-de-webhook-para-desarrollo-1234567890}
+      MERCADOPAGO_WEBHOOK_SECRET: ${MERCADOPAGO_WEBHOOK_SECRET:?definir MERCADOPAGO_WEBHOOK_SECRET en .env}
     ports: ["8084:8084"]
     depends_on: { postgres: { condition: service_healthy } }
 
@@ -88,7 +88,7 @@
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/inventory_db
       SPRING_DATASOURCE_USERNAME: marketplace
       SPRING_DATASOURCE_PASSWORD: marketplace
-      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-clave-interna-para-desarrollo-1234567890}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?definir INTERNAL_API_KEY en .env}
       CATALOG_URL: http://catalog-service:8081
     ports: ["8085:8085"]
     depends_on: { postgres: { condition: service_healthy } }
@@ -100,8 +100,8 @@
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/seller_db
       SPRING_DATASOURCE_USERNAME: marketplace
       SPRING_DATASOURCE_PASSWORD: marketplace
-      JWT_SECRET: ${JWT_SECRET:-clave-de-desarrollo-para-firmar-jwt-cambiar-en-produccion-1234567890}
-      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-clave-interna-para-desarrollo-1234567890}
+      JWT_SECRET: ${JWT_SECRET:?definir JWT_SECRET en .env}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?definir INTERNAL_API_KEY en .env}
       CATALOG_URL: http://catalog-service:8081
     ports: ["8086:8086"]
     depends_on: { postgres: { condition: service_healthy } }
@@ -119,7 +119,7 @@
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/builder_db
       SPRING_DATASOURCE_USERNAME: marketplace
       SPRING_DATASOURCE_PASSWORD: marketplace
-      JWT_SECRET: ${JWT_SECRET:-clave-de-desarrollo-para-firmar-jwt-cambiar-en-produccion-1234567890}
+      JWT_SECRET: ${JWT_SECRET:?definir JWT_SECRET en .env}
       CATALOG_URL: http://catalog-service:8081
       COMPATIBILITY_URL: http://compatibility-service:8087
       CART_URL: http://cart-service:8082
@@ -133,8 +133,8 @@
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/shipping_db
       SPRING_DATASOURCE_USERNAME: marketplace
       SPRING_DATASOURCE_PASSWORD: marketplace
-      JWT_SECRET: ${JWT_SECRET:-clave-de-desarrollo-para-firmar-jwt-cambiar-en-produccion-1234567890}
-      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-clave-interna-para-desarrollo-1234567890}
+      JWT_SECRET: ${JWT_SECRET:?definir JWT_SECRET en .env}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?definir INTERNAL_API_KEY en .env}
       ORDER_URL: http://order-service:8083
       SELLER_URL: http://seller-service:8086
     ports: ["8089:8089"]
@@ -147,8 +147,8 @@
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/review_db
       SPRING_DATASOURCE_USERNAME: marketplace
       SPRING_DATASOURCE_PASSWORD: marketplace
-      JWT_SECRET: ${JWT_SECRET:-clave-de-desarrollo-para-firmar-jwt-cambiar-en-produccion-1234567890}
-      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-clave-interna-para-desarrollo-1234567890}
+      JWT_SECRET: ${JWT_SECRET:?definir JWT_SECRET en .env}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?definir INTERNAL_API_KEY en .env}
       ORDER_URL: http://order-service:8083
     ports: ["8090:8090"]
     depends_on: { postgres: { condition: service_healthy } }
@@ -160,8 +160,8 @@
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/invoicing_db
       SPRING_DATASOURCE_USERNAME: marketplace
       SPRING_DATASOURCE_PASSWORD: marketplace
-      JWT_SECRET: ${JWT_SECRET:-clave-de-desarrollo-para-firmar-jwt-cambiar-en-produccion-1234567890}
-      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-clave-interna-para-desarrollo-1234567890}
+      JWT_SECRET: ${JWT_SECRET:?definir JWT_SECRET en .env}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?definir INTERNAL_API_KEY en .env}
       ORDER_URL: http://order-service:8083
       SELLER_URL: http://seller-service:8086
     ports: ["8091:8091"]
@@ -170,7 +170,7 @@
   backoffice-service:
     build: { context: ., dockerfile: Dockerfile, args: { SERVICE: backoffice-service } }
     environment:
-      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-clave-interna-para-desarrollo-1234567890}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?definir INTERNAL_API_KEY en .env}
       ORDER_URL: http://order-service:8083
       INVOICING_URL: http://invoicing-service:8091
       SELLER_URL: http://seller-service:8086

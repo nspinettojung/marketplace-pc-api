@@ -10,6 +10,7 @@
     <packaging>pom</packaging>
 
     <modules>
+        <module>security-common</module>
         <module>catalog-service</module>
         <module>identity-service</module>
         <module>cart-service</module>
