@@ -22,6 +22,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -359,9 +361,17 @@ public class OrderService {
     }
 
     private void requireInternalKey(String apiKey) {
-        if (apiKey == null || !apiKey.equals(internalApiKey)) {
+        if (!keyMatches(apiKey)) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "clave interna inválida");
         }
+    }
+
+    private boolean keyMatches(String apiKey) {
+        if (apiKey == null || internalApiKey == null) {
+            return false;
+        }
+        return MessageDigest.isEqual(apiKey.getBytes(StandardCharsets.UTF_8),
+                internalApiKey.getBytes(StandardCharsets.UTF_8));
     }
 
     private void requireId(String value, String field) {

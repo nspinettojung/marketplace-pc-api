@@ -661,6 +661,16 @@ class OrderFlowIntegrationTest {
     }
 
     @Test
+    void rejectsInvalidBearerEvenOnPublicRoutes() {
+        int status = http.get()
+                .uri("/api/v1/orders/sub-orders/{id}", "sub-1")
+                .header("Authorization", "Bearer no-es-un-jwt")
+                .exchange((request, response) -> response.getStatusCode().value());
+
+        assertEquals(401, status);
+    }
+
+    @Test
     void returnsFullOrderToInternalClient() {
         OrderController.OrderResponse order = createSingleSellerOrder();
         assertNotNull(order);

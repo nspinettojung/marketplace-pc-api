@@ -257,6 +257,9 @@ class BackofficeReportIntegrationTest {
         assertTrue(missing.body().contains("clave interna inválida"));
 
         assertEquals(401, rawGet("/api/v1/backoffice/reports/summary" + JANUARY, "otra").status());
+        String sameLengthDifferentKey = KEY.substring(0, KEY.length() - 1) + "X";
+        assertEquals(401, rawGet("/api/v1/backoffice/reports/summary" + JANUARY,
+                sameLengthDifferentKey).status());
         assertEquals(401, rawGet("/api/v1/backoffice/reports/summary.csv" + JANUARY, null).status());
     }
 

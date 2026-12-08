@@ -36,8 +36,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         SecurityContextHolder.getContext().setAuthentication(
                                 new UsernamePasswordAuthenticationToken(buyer.getId(), null,
                                         List.of(new SimpleGrantedAuthority("ROLE_" + buyer.getRole())))));
-            } catch (JwtException | IllegalArgumentException ignored) {
-                // Token inválido: la request sigue sin autenticación.
+            } catch (JwtException | IllegalArgumentException exception) {
+                // Token presente pero inválido/vencido: 401 uniforme aunque la ruta sea pública.
+                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                response.setContentType("application/json;charset=UTF-8");
+                response.getWriter().write("{\"status\":401,\"error\":\"Unauthorized\","
+                        + "\"message\":\"se requiere autenticación\"}");
+                return;
             }
         }
         chain.doFilter(request, response);

@@ -12,6 +12,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -315,9 +317,17 @@ public class CatalogService {
     }
 
     private void requireKey(String apiKey) {
-        if (apiKey == null || !apiKey.equals(internalApiKey)) {
+        if (!keyMatches(apiKey)) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "clave interna inválida");
         }
+    }
+
+    private boolean keyMatches(String apiKey) {
+        if (apiKey == null || internalApiKey == null) {
+            return false;
+        }
+        return MessageDigest.isEqual(apiKey.getBytes(StandardCharsets.UTF_8),
+                internalApiKey.getBytes(StandardCharsets.UTF_8));
     }
 
     private ComponentDetail toDetail(Product product) {

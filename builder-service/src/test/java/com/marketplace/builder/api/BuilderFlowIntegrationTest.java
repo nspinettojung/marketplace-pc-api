@@ -306,6 +306,12 @@ class BuilderFlowIntegrationTest {
     }
 
     @Test
+    void rejectsInvalidBearerEvenOnPublicSharedBuild() {
+        RawResponse response = get("/api/v1/builds/shared/nope", "no-es-un-jwt");
+        assertEquals(401, response.status());
+    }
+
+    @Test
     void sharesBuildPubliclyAndKeepsPrivateBuildsHidden() {
         String id = id(postBuild("ana@example.com", baseBuild()));
 

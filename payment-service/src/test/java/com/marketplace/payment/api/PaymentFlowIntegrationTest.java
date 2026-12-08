@@ -353,6 +353,20 @@ class PaymentFlowIntegrationTest {
     }
 
     @Test
+    void rejectsInvalidBearerEvenOnPublicWebhook() {
+        RawResponse response = http.post()
+                .uri("/api/v1/payments/webhooks/mercadopago")
+                .header("Authorization", "Bearer no-es-un-jwt")
+                .body(new PaymentController.WebhookRequest("evt-x", "pago-x", "approved"))
+                .exchange((request, res) -> new RawResponse(
+                        res.getStatusCode().value(),
+                        new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)));
+
+        assertEquals(401, response.status());
+        assertTrue(response.body().contains("se requiere autenticación"));
+    }
+
+    @Test
     void rejectsWebhookWithInvalidSignature() {
         PaymentController.PaymentResponse payment = createTransfer("order-9", "ana@example.com");
         String ts = "1760000000";

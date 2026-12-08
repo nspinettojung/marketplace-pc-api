@@ -369,6 +369,30 @@ class CartFlowIntegrationTest {
                 .retrieve().body(CartController.CartResponse.class);
     }
 
+    @Test
+    void rejectsInvalidBearerEvenOnPublicRoutes() {
+        String cartId = createCart().id();
+
+        assertEquals(401, statusOf(http.get()
+                .uri("/api/v1/carts/{id}", cartId)
+                .header("Authorization", "Bearer no-es-un-jwt")));
+        assertEquals(401, statusOf(http.get()
+                .uri("/api/v1/carts/{id}", cartId)
+                .header("Authorization", "Bearer " + expiredToken("ana@example.com"))));
+    }
+
+    private String expiredToken(String email) {
+        SecretKey key = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
+        Instant now = Instant.now();
+        return Jwts.builder()
+                .subject(email)
+                .claim("role", "BUYER")
+                .issuedAt(Date.from(now.minusSeconds(7200)))
+                .expiration(Date.from(now.minusSeconds(3600)))
+                .signWith(key)
+                .compact();
+    }
+
     private int statusOf(RestClient.RequestHeadersSpec<?> request) {
         return request.exchange((req, res) -> res.getStatusCode().value());
     }

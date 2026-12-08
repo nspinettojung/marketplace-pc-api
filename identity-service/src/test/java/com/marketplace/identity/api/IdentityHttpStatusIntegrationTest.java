@@ -83,6 +83,22 @@ class IdentityHttpStatusIntegrationTest {
         assertEquals(401, meStatus(null));
     }
 
+    @Test
+    void rejectsInvalidBearerOnPublicAuthRoutes() {
+        String body = http.post()
+                .uri("/api/v1/auth/login")
+                .header("Authorization", "Bearer no-es-un-jwt")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("email", "ana@example.com", "password", "secreto123"))
+                .exchange((request, response) -> {
+                    assertEquals(401, response.getStatusCode().value());
+                    return new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8);
+                });
+
+        assertTrue(body.contains("\"status\":401"));
+        assertTrue(body.contains("se requiere autenticación"));
+    }
+
     private int register(String email, String password) {
         return http.post()
                 .uri("/api/v1/auth/register")

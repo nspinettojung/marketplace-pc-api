@@ -200,6 +200,11 @@ class ShippingFlowIntegrationTest {
     }
 
     @Test
+    void rejectsInvalidBearerEvenOnPublicTrackingRoute() {
+        assertEquals(401, get("/api/v1/shipping/tracking/TRK-123", "no-es-un-jwt").status());
+    }
+
+    @Test
     void createsShipmentAndSyncsOrderToPreparing() {
         RawResponse response = createShipment("seller1@marketplace.test", "sub-1",
                 "CORREO_ARGENTINO", null);

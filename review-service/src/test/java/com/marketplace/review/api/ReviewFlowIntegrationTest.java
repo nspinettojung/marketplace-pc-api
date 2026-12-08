@@ -144,6 +144,14 @@ class ReviewFlowIntegrationTest {
     }
 
     @Test
+    void rejectsInvalidBearerEvenOnPublicList() throws Exception {
+        mockMvc.perform(get("/api/v1/reviews/products/cpu-1")
+                        .header("Authorization", "Bearer no-es-un-jwt"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value("se requiere autenticación"));
+    }
+
+    @Test
     void listsProductReviewsWithAverageAndPagination() throws Exception {
         createReview("ana@example.com", "cpu-1", 5, "Excelente");
         createReview("beto@example.com", "cpu-1", 3, "Aceptable");
