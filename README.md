@@ -1,0 +1,116 @@
+# Marketplace PC API
+
+Backend de un marketplace multi-vendedor de componentes de PC para Argentina, expuesto como API REST sobre microservicios Spring Boot. Incluye catálogo, carrito, órdenes con subórdenes por vendedor, pagos con Mercado Pago y transferencia, inventario con reservas, armador de PC con validación de compatibilidad, envíos, reseñas, facturación y reportes de backoffice.
+
+Proyecto de portfolio: el foco está en el modelado del dominio, la consistencia entre servicios y la calidad del código (validación, idempotencia, tests de integración y CI).
+
+## Funcionalidades
+
+- **Catálogo**: productos maestros, ofertas por vendedor, búsqueda, filtros por especificaciones, rango de precio, paginación y descuento de stock batch atómico e idempotente.
+- **Identidad**: registro, login con JWT y consulta de datos propios.
+- **Carrito**: invitado y registrado, ítems por oferta, cantidades, total en ARS, fusión al iniciar sesión y reemplazo atómico del carrito.
+- **Órdenes**: checkout idempotente (`Idempotency-Key`), subórdenes por vendedor, historial paginado, detalle y cancelación.
+- **Inventario**: reservas con TTL, confirmación, re-adquisición de stock al confirmar una reserva vencida y liberación automática.
+- **Pagos**: Mercado Pago sandbox, transferencia bancaria, webhook idempotente con verificación de firma HMAC, reintento de pago tras un rechazo y cola durable de facturación pendiente.
+- **Vendedores**: alta con datos fiscales, aprobación y publicación/actualización de ofertas con precio y stock.
+- **Armador**: reglas de compatibilidad CPU/motherboard/RAM con severidad `ERROR`/`WARNING`/`INFO`, cálculo de potencia, guardado, duplicado, enlace compartible y conversión de la build al carrito en una sola operación.
+- **Envíos**: cotización por zona y peso, etiquetas PDF, tracking, retiro en sucursal/local y webhooks idempotentes.
+- **Reseñas**: calificación de productos con compra verificada.
+- **Facturación**: factura de venta y comisión del marketplace, PDF, e idempotencia por orden.
+- **Backoffice**: reportes de GMV, órdenes, conversión, comisiones, top productos y top vendedores, con exportación CSV.
+- **Seguridad**: validación de IDs, textos y cantidades; clave interna comparada en tiempo constante; `401` uniforme para `Bearer` inválido o vencido; secretos obligatorios por entorno en Docker y guard de arranque que rechaza los defaults de desarrollo.
+
+## Arquitectura
+
+- 13 servicios Spring Boot + el módulo compartido `security-common`.
+- Una base de datos por servicio (PostgreSQL en Docker, H2 en local/tests) y migraciones Flyway.
+- Comunicación síncrona por REST entre servicios; sin broker de mensajes por ahora.
+- Seguridad con JWT propio (HS256) y `X-Internal-Api-Key` para llamadas servicio a servicio.
+- Contratos bajo `/api/v1`, montos en ARS y mensajes en español.
+
+### Servicios y puertos
+
+| Servicio | Responsabilidad | Puerto |
+|---|---|---|
+| `identity-service` | Registro, login, JWT y datos del comprador | 8080 |
+| `catalog-service` | Productos, ofertas, búsqueda y stock | 8081 |
+| `cart-service` | Carrito invitado y registrado | 8082 |
+| `order-service` | Órdenes, subórdenes y estados | 8083 |
+| `payment-service` | Mercado Pago, transferencia y webhooks | 8084 |
+| `inventory-service` | Reservas y liberación de stock | 8085 |
+| `seller-service` | Vendedores y ofertas | 8086 |
+| `compatibility-service` | Reglas de compatibilidad | 8087 |
+| `builder-service` | Builds, potencia y conversión al carrito | 8088 |
+| `shipping-service` | Cotización, etiquetas y tracking | 8089 |
+| `review-service` | Reseñas con compra verificada | 8090 |
+| `invoicing-service` | Facturas y comisión | 8091 |
+| `backoffice-service` | Reportes y exportaciones | 8092 |
+
+## Stack
+
+- Java 25
+- Spring Boot 4.2
+- Spring Data JPA, Spring Security, Spring Web
+- Maven (multi-módulo)
+- H2 para local y tests; PostgreSQL 17 para Docker
+- Flyway
+- JUnit 5, MockMvc y AssertJ
+- Docker, Docker Compose y GitHub Actions
+
+## Cómo ejecutar
+
+### Tests
+
+```bash
+mvn test
+```
+
+La suite completa corre en CI con Java 25 en cada push a `main` y en cada pull request.
+
+### Local
+
+Cada servicio usa el perfil `local` (H2 en runtime) y el perfil Maven `-Plocal` para datos de ejemplo:
+
+```powershell
+$env:SPRING_PROFILES_ACTIVE = "local"
+mvn -pl catalog-service -Plocal spring-boot:run
+```
+
+Repetir con el módulo que se quiera levantar. `identity-service` también requiere `-Plocal`.
+
+### Docker Compose
+
+```bash
+cp .env.example .env
+# Reemplazar los tres valores por secretos propios de al menos 32 caracteres.
+docker compose up --build
+```
+
+Sin `.env`, Compose falla a propósito (`${VAR:?}`). La imagen final corre con un usuario no root (`app`) y el guard de `security-common` rechaza los secretos de desarrollo en el perfil `docker`.
+
+## API
+
+- Base: `http://localhost:<puerto>/api/v1`
+- Autenticación de comprador: `Authorization: Bearer <jwt>`
+- Llamadas internas entre servicios: `X-Internal-Api-Key: <clave>`
+- Errores uniformes en JSON, con validación de entrada y límites explícitos.
+
+## Estado del proyecto
+
+- Historias 1 a 14 del MVP: completas.
+- Fases 1 a 3.3: reproducibilidad con Postgres/Flyway/Docker/CI, facturación resiliente, reservas vencidas, reintento de pago, atomicidad/idempotencia, validación de entrada, hardening de tokens y secretos.
+- Suite: **259 tests, 0 fallos**.
+- Próximas fases (4 a 7): OpenAPI y observabilidad, gateway, RBAC, devoluciones/reembolsos/conciliación/split, catálogo en SQL con moderación e imágenes, refresh tokens, login con Google, datos fiscales y administración.
+
+## Limitaciones conocidas
+
+- Las integraciones externas (Mercado Pago, ARCA y operadores logísticos) están simuladas o en sandbox; no hay validación productiva.
+- La búsqueda y los filtros del catálogo todavía se resuelven en memoria; el pasaje a SQL está planificado.
+- Sin Kafka/RabbitMQ, Redis, Elasticsearch ni observabilidad distribuida por ahora.
+- Los defaults de desarrollo de JWT y clave interna están versionados solo para local/test; el perfil `docker` los rechaza.
+
+## Documentación
+
+- `PRD — Marketplace de Componentes de PC (API Backend).md`: alcance y requerimientos.
+- `BACKLOG.md`: historias, fases y deuda técnica.
+- `PROGRESS.md`: estado, decisiones y próximos pasos.
