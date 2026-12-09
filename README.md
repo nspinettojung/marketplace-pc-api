@@ -115,6 +115,5 @@ Sin `.env`, Compose falla a propósito (`${VAR:?}`). La imagen final corre con u
 
 ## Documentación
 
-- `PRD — Marketplace de Componentes de PC (API Backend).md`: alcance y requerimientos.
 - `BACKLOG.md`: historias, fases y deuda técnica.
 - `PROGRESS.md`: estado, decisiones y próximos pasos.
