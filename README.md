@@ -1,5 +1,9 @@
 # Marketplace PC API
 
+[![CI](https://github.com/nspinettojung/marketplace-pc-api/actions/workflows/ci.yml/badge.svg)](https://github.com/nspinettojung/marketplace-pc-api/actions/workflows/ci.yml)
+![Java](https://img.shields.io/badge/Java-25-orange)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2-brightgreen)
+
 Backend de un marketplace multi-vendedor de componentes de PC para Argentina, expuesto como API REST sobre microservicios Spring Boot. Incluye catálogo, carrito, órdenes con subórdenes por vendedor, pagos con Mercado Pago y transferencia, inventario con reservas, armador de PC con validación de compatibilidad, envíos, reseñas, facturación y reportes de backoffice.
 
 Proyecto de portfolio: el foco está en el modelado del dominio, la consistencia entre servicios y la calidad del código (validación, idempotencia, tests de integración y CI).
