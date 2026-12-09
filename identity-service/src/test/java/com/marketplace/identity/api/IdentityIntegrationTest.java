@@ -1,5 +1,7 @@
 package com.marketplace.identity.api;
 
+import com.marketplace.identity.repository.BuyerRepository;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -16,6 +18,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class IdentityIntegrationTest {
 
     @Autowired MockMvc mockMvc;
+    @Autowired BuyerRepository buyers;
+
+    @BeforeEach
+    void clearData() {
+        buyers.deleteAll();
+    }
 
     @Test
     void registersBuyerWithValidEmailAndPassword() throws Exception {
