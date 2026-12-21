@@ -98,19 +98,22 @@ Sin `.env`, Compose falla a propósito (`${VAR:?}`). La imagen final corre con u
 - Autenticación de comprador: `Authorization: Bearer <jwt>`
 - Llamadas internas entre servicios: `X-Internal-Api-Key: <clave>`
 - Errores uniformes en JSON, con validación de entrada y límites explícitos.
+- Documentación interactiva por servicio: `http://localhost:<puerto>/v3/api-docs` (OpenAPI 3.1) y `http://localhost:<puerto>/swagger-ui.html`. Los endpoints `/internal/**` no aparecen en la spec pública.
 
 ## Estado del proyecto
 
 - Historias 1 a 14 del MVP: completas.
 - Fases 1 a 3.3: reproducibilidad con Postgres/Flyway/Docker/CI, facturación resiliente, reservas vencidas, reintento de pago, atomicidad/idempotencia, validación de entrada, hardening de tokens y secretos.
-- Suite: **259 tests, 0 fallos**.
-- Próximas fases (4 a 7): OpenAPI y observabilidad, gateway, RBAC, devoluciones/reembolsos/conciliación/split, catálogo en SQL con moderación e imágenes, refresh tokens, login con Google, datos fiscales y administración.
+- Fase 4.1: OpenAPI 3.1 y Swagger UI en los 13 servicios, con los endpoints internos excluidos de la spec pública.
+- Suite: **275 tests, 0 fallos**.
+- Próximas fases (4.2 a 7): observabilidad, gateway y RBAC, devoluciones/reembolsos/conciliación/split, catálogo en SQL con moderación e imágenes, refresh tokens, login con Google, datos fiscales y administración.
 
 ## Limitaciones conocidas
 
 - Las integraciones externas (Mercado Pago, ARCA y operadores logísticos) están simuladas o en sandbox; no hay validación productiva.
 - La búsqueda y los filtros del catálogo todavía se resuelven en memoria; el pasaje a SQL está planificado.
 - Sin Kafka/RabbitMQ, Redis, Elasticsearch ni observabilidad distribuida por ahora.
+- La spec OpenAPI se genera en runtime sin descripciones ni ejemplos por campo, y Swagger UI no tiene autenticación propia (se protegerá en el gateway).
 - Los defaults de desarrollo de JWT y clave interna están versionados solo para local/test; el perfil `docker` los rechaza.
 
 ## Documentación

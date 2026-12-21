@@ -33,6 +33,10 @@ Las historias 1 a 4 son las acordadas en la conversación. Las 5 a 14 están **r
 | 3.1 | Validación de IDs, textos y cantidades: límites por campo, topes de colección y 400 uniforme en los 13 servicios | ✅ |
 | 3.2 | Seguridad de endpoints y tokens: comparación en tiempo constante de la clave interna y 401 uniforme para `Bearer` inválido/vencido | ✅ |
 | 3.3 | Contenedores y secretos: usuario no root, secretos obligatorios por entorno (sin defaults productivos) y `.env.example` | ✅ |
+| 4.1 | OpenAPI por servicio: `/v3/api-docs` y Swagger UI en los 13 servicios, paths internos excluidos de la spec pública | ✅ |
+| 4.2 | Correlation ID, logs estructurados y métricas con actuator/Micrometer | ⬜ |
+| 4.3 | `api-gateway` con ruteo, CORS configurable y rate limiting por IP | ⬜ |
+| 4.4 | RBAC base: roles BUYER/SELLER/ADMIN/SUPPORT en el JWT y matriz 401/403 | ⬜ |
 
 ## Deuda técnica saldada
 
@@ -49,9 +53,10 @@ Las historias 1 a 4 son las acordadas en la conversación. Las 5 a 14 están **r
 - Validación de IDs, textos y cantidades con límites explícitos y topes de colección en todos los servicios.
 - Clave interna comparada en tiempo constante y `Bearer` inválido/vencido rechazado con 401 uniforme (también en rutas públicas).
 - Contenedor con usuario no root y secretos de Compose obligatorios por entorno (`.env`), con guard de arranque para los defaults de desarrollo.
+- OpenAPI 3.1 y Swagger UI en los 13 servicios, con los endpoints `/internal/**` fuera de la spec pública y las rutas de documentación permitidas sin aflojar la validación de `Bearer`.
 - Postgres + Flyway, Docker Compose y CI para reproducir el entorno.
 
-Queda pendiente sacar la búsqueda/filtros/paginación del catálogo de memoria a SQL, validar `docker compose up --build` con Docker real, y el resto de la deuda por historia anotada en `PROGRESS.md`.
+Queda pendiente la Fase 4 (4.2 a 4.4), sacar la búsqueda/filtros/paginación del catálogo de memoria a SQL, validar `docker compose up --build` con Docker real, y el resto de la deuda por historia anotada en `PROGRESS.md`.
 
 ## Referencias del PRD
 

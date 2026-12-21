@@ -22,6 +22,7 @@ public class SecurityConfig {
                         // El re-despacho a /error no pasa por el filtro JWT; sin esto los
                         // errores de negocio se convertirían en 401.
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                        .requestMatchers("/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**").permitAll()
                         // Listado público de reseñas por producto.
                         .requestMatchers(HttpMethod.GET, "/api/v1/reviews/products/*").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/reviews").authenticated()
