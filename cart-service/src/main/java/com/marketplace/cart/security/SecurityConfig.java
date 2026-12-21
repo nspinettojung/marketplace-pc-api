@@ -23,6 +23,7 @@ public class SecurityConfig {
                         // errores de negocio se convertirían en 401.
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**").permitAll()
+                        .requestMatchers("/actuator", "/actuator/**").permitAll()
                         .requestMatchers("/api/v1/cart", "/api/v1/cart/**",
                                 "/api/v1/carts/*/merge").authenticated()
                         .requestMatchers(HttpMethod.PUT, "/api/v1/carts").authenticated()

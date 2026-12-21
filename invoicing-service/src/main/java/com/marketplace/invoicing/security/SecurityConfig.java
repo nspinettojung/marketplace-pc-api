@@ -22,6 +22,7 @@ public class SecurityConfig {
                         // El re-despacho a /error no pasa por el filtro JWT.
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**").permitAll()
+                        .requestMatchers("/actuator", "/actuator/**").permitAll()
                         // Emisión interna desde payment-service, protegida por clave interna.
                         .requestMatchers(HttpMethod.POST, "/api/v1/invoices/internal/issue").permitAll()
                         // Reportes internos para backoffice.

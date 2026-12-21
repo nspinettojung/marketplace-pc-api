@@ -9,6 +9,8 @@ import com.marketplace.payment.model.WebhookEvent;
 import com.marketplace.payment.order.OrderClient;
 import com.marketplace.payment.repository.PaymentRepository;
 import com.marketplace.payment.repository.WebhookEventRepository;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,16 +32,25 @@ public class WebhookService {
     private final InventoryClient inventory;
     private final InvoiceIssuanceService invoiceIssuance;
     private final WebhookSignatureVerifier signatures;
+    private final Counter approvedPayments;
+    private final Counter rejectedPayments;
 
     public WebhookService(PaymentRepository payments, WebhookEventRepository events,
                           OrderClient orders, InventoryClient inventory,
-                          InvoiceIssuanceService invoiceIssuance, WebhookSignatureVerifier signatures) {
+                          InvoiceIssuanceService invoiceIssuance, WebhookSignatureVerifier signatures,
+                          MeterRegistry meterRegistry) {
         this.payments = payments;
         this.events = events;
         this.orders = orders;
         this.inventory = inventory;
         this.invoiceIssuance = invoiceIssuance;
         this.signatures = signatures;
+        this.approvedPayments = Counter.builder("marketplace.payments.approved.total")
+                .description("Pagos aprobados por webhook")
+                .register(meterRegistry);
+        this.rejectedPayments = Counter.builder("marketplace.payments.rejected.total")
+                .description("Pagos rechazados por webhook")
+                .register(meterRegistry);
     }
 
     /**
@@ -89,6 +100,7 @@ public class WebhookService {
         orders.markPaid(payment.getOrderId());
         payment.approve();
         invoiceIssuance.issueOrEnqueue(payment.getOrderId(), payment.getId());
+        approvedPayments.increment();
     }
 
     /**
@@ -98,6 +110,7 @@ public class WebhookService {
     private void reject(Payment payment) {
         if (payment.getStatus() == PaymentStatus.PENDING) {
             payment.reject();
+            rejectedPayments.increment();
         }
     }
 

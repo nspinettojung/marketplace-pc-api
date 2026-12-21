@@ -6,6 +6,9 @@ import com.marketplace.inventory.model.ReservationStatus;
 import com.marketplace.inventory.model.StockReservation;
 import com.marketplace.inventory.repository.StockReservationRepository;
 import com.marketplace.inventory.service.ReservationService;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -47,6 +50,7 @@ class InventoryFlowIntegrationTest {
     @Autowired MutableClock clock;
     @Autowired StockReservationRepository reservations;
     @Autowired ReservationService service;
+    @Autowired MeterRegistry meterRegistry;
 
     RestClient http;
 
@@ -177,6 +181,15 @@ class InventoryFlowIntegrationTest {
     }
 
     @Test
+    void exposesActiveReservationsGauge() {
+        Gauge gauge = meterRegistry.find("marketplace.inventory.reservations.active").gauge();
+
+        assertNotNull(gauge);
+        assertEquals(reservations.findByStatus(ReservationStatus.ACTIVE).size(),
+                (int) gauge.value());
+    }
+
+    @Test
     void reservesStockAndIsIdempotent() {
         catalog.set("offer-1", 5, true);
 
@@ -207,11 +220,13 @@ class InventoryFlowIntegrationTest {
     @Test
     void rejectsReservationWhenStockIsInsufficient() {
         catalog.set("offer-1", 1, true);
+        double before = counterValue("marketplace.inventory.stock.conflicts.total");
 
         RawResponse response = postRaw("/api/v1/inventory/reservations", KEY,
                 request("order-2", "offer-1", 2));
 
         assertEquals(409, response.status());
+        assertEquals(before + 1, counterValue("marketplace.inventory.stock.conflicts.total"));
         assertTrue(response.body().contains("\"type\":\"INSUFFICIENT_STOCK\""));
         assertTrue(response.body().contains("\"requested\":2"));
         assertTrue(response.body().contains("\"available\":1"));
@@ -463,6 +478,12 @@ class InventoryFlowIntegrationTest {
         assertEquals(404, postRaw("/api/v1/inventory/reservations/no-existe/confirm", KEY, null).status());
         assertEquals(404, postRaw("/api/v1/inventory/reservations/no-existe/release", KEY, null).status());
         assertEquals(404, getRaw("/api/v1/inventory/reservations/no-existe", KEY).status());
+    }
+
+    private double counterValue(String name) {
+        Counter counter = meterRegistry.find(name).counter();
+        assertNotNull(counter, "debe existir el contador " + name);
+        return counter.count();
     }
 
     private ReservationController.ReserveRequest request(String orderId, String offerId, int quantity) {

@@ -10,6 +10,9 @@ import com.marketplace.payment.order.OrderSnapshot;
 import com.marketplace.payment.repository.PaymentRepository;
 import com.marketplace.payment.repository.PendingInvoiceIssuanceRepository;
 import com.marketplace.payment.repository.WebhookEventRepository;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,6 +60,7 @@ class PaymentFlowIntegrationTest {
     @Autowired PendingInvoiceIssuanceRepository pendingIssuances;
     @Autowired InvoiceIssuanceService issuance;
     @Autowired WebhookEventRepository events;
+    @Autowired MeterRegistry meterRegistry;
 
     RestClient http;
 
@@ -193,6 +197,14 @@ class PaymentFlowIntegrationTest {
         pendingIssuances.deleteAll();
         payments.deleteAll();
         events.deleteAll();
+    }
+
+    @Test
+    void exposesPendingInvoiceGauge() {
+        Gauge gauge = meterRegistry.find("marketplace.invoices.pending").gauge();
+
+        assertNotNull(gauge);
+        assertEquals(pendingIssuances.count(), gauge.value(), 0.001);
     }
 
     @Test
@@ -438,12 +450,14 @@ class PaymentFlowIntegrationTest {
     void rejectsPaymentFromWebhook() {
         PaymentController.PaymentResponse payment = createTransfer("order-13", "ana@example.com");
         String ts = "1760000000";
+        double before = counterValue("marketplace.payments.rejected.total");
 
         RawResponse response = postWebhook(
                 signature(payment.id(), "req-1", ts), "req-1",
                 new PaymentController.WebhookRequest("evt-13", payment.id(), "rejected"));
 
         assertEquals(200, response.status());
+        assertEquals(before + 1, counterValue("marketplace.payments.rejected.total"));
         assertEquals(PaymentStatus.REJECTED,
                 payments.findById(payment.id()).orElseThrow().getStatus());
         assertTrue(orders.paidOrders.isEmpty());
@@ -570,12 +584,14 @@ class PaymentFlowIntegrationTest {
     void approvesPaymentFromValidWebhook() {
         PaymentController.PaymentResponse payment = createTransfer("order-8", "ana@example.com");
         String ts = "1760000000";
+        double before = counterValue("marketplace.payments.approved.total");
 
         RawResponse response = postWebhook(
                 signature(payment.id(), "req-1", ts), "req-1",
                 new PaymentController.WebhookRequest("evt-1", payment.id(), "approved"));
 
         assertEquals(200, response.status());
+        assertEquals(before + 1, counterValue("marketplace.payments.approved.total"));
         assertEquals(PaymentStatus.APPROVED,
                 payments.findById(payment.id()).orElseThrow().getStatus());
         assertEquals(List.of("order-8"), orders.paidOrders);
@@ -638,6 +654,12 @@ class PaymentFlowIntegrationTest {
                 .header("Authorization", "Bearer " + token(email))
                 .body(new PaymentController.CreateRequest(orderId, method))
                 .retrieve().toEntity(PaymentController.PaymentResponse.class).getBody();
+    }
+
+    private double counterValue(String name) {
+        Counter counter = meterRegistry.find(name).counter();
+        assertNotNull(counter, "debe existir el contador " + name);
+        return counter.count();
     }
 
     private String signature(String paymentId, String requestId, String ts) {

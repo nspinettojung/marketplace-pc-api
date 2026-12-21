@@ -22,6 +22,7 @@ public class SecurityConfig {
                         // El re-despacho a /error no pasa por el filtro JWT.
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**").permitAll()
+                        .requestMatchers("/actuator", "/actuator/**").permitAll()
                         // Cotización y seguimiento público.
                         .requestMatchers(HttpMethod.POST, "/api/v1/shipping/quotes").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/shipping/tracking/*").permitAll()

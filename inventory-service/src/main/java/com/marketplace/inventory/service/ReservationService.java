@@ -7,6 +7,8 @@ import com.marketplace.inventory.model.ReservationItem;
 import com.marketplace.inventory.model.ReservationStatus;
 import com.marketplace.inventory.model.StockReservation;
 import com.marketplace.inventory.repository.StockReservationRepository;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -45,16 +47,21 @@ public class ReservationService {
     private final Clock clock;
     private final Duration ttl;
     private final String internalApiKey;
+    private final Counter stockConflicts;
 
     public ReservationService(StockReservationRepository reservations, CatalogStockClient catalog,
                               Clock clock,
                               @Value("${inventory.reservation-ttl}") Duration ttl,
-                              @Value("${internal.api-key}") String internalApiKey) {
+                              @Value("${internal.api-key}") String internalApiKey,
+                              MeterRegistry meterRegistry) {
         this.reservations = reservations;
         this.catalog = catalog;
         this.clock = clock;
         this.ttl = ttl;
         this.internalApiKey = internalApiKey;
+        this.stockConflicts = Counter.builder("marketplace.inventory.stock.conflicts.total")
+                .description("Reservas rechazadas por falta de stock")
+                .register(meterRegistry);
     }
 
     /**
@@ -103,6 +110,7 @@ public class ReservationService {
             items.add(item);
         }
         if (!issues.isEmpty()) {
+            stockConflicts.increment();
             throw new ReservationConflictException(issues);
         }
 
@@ -143,6 +151,7 @@ public class ReservationService {
                     .map(item -> new CatalogStockClient.StockLine(item.offerId(), item.quantity()))
                     .toList());
         } catch (CatalogStockConflictException exception) {
+            stockConflicts.increment();
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "el stock cambió antes de confirmar la reserva");
         }

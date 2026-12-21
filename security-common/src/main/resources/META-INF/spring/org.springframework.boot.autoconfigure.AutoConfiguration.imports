@@ -1,1 +1,2 @@
 com.marketplace.security.DockerSecretsAutoConfiguration
+com.marketplace.security.ObservabilityAutoConfiguration
