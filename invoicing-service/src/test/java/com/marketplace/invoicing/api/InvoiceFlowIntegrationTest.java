@@ -484,6 +484,7 @@ class InvoiceFlowIntegrationTest {
         Instant now = Instant.now();
         return Jwts.builder()
                 .subject(email)
+                .claim("role", "BUYER")
                 .issuedAt(java.util.Date.from(now))
                 .expiration(java.util.Date.from(now.plusSeconds(3600)))
                 .signWith(key)

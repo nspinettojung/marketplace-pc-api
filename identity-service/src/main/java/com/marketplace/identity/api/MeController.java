@@ -8,6 +8,8 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.List;
+
 @RestController
 public class MeController {
 
@@ -17,13 +19,13 @@ public class MeController {
         this.buyers = buyers;
     }
 
-    public record MeResponse(String id, String email, String role) {
+    public record MeResponse(String id, String email, String role, List<String> roles) {
     }
 
     @GetMapping("/api/v1/me")
     public MeResponse me(Authentication authentication) {
         Buyer buyer = buyers.findById(authentication.getName())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "credenciales inválidas"));
-        return new MeResponse(buyer.getId(), buyer.getEmail(), buyer.getRole());
+        return new MeResponse(buyer.getId(), buyer.getEmail(), buyer.getRole(), buyer.getRoles());
     }
 }

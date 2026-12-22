@@ -36,7 +36,7 @@ Las historias 1 a 4 son las acordadas en la conversación. Las 5 a 14 están **r
 | 4.1 | OpenAPI por servicio: `/v3/api-docs` y Swagger UI en los 13 servicios, paths internos excluidos de la spec pública | ✅ |
 | 4.2 | Correlation ID, logs estructurados y métricas con actuator/Micrometer | ✅ |
 | 4.3 | `api-gateway` con ruteo a los 13 servicios, CORS configurable, rate limiting por IP, límite de request y correlación | ✅ |
-| 4.4 | RBAC base: roles BUYER/SELLER/ADMIN/SUPPORT en el JWT y matriz 401/403 | ⬜ |
+| 4.4 | RBAC base: roles BUYER/SELLER/ADMIN/SUPPORT en el JWT, aprobación ADMIN → SELLER y matriz 401/403 | ✅ |
 
 ## Deuda técnica saldada
 
@@ -56,9 +56,10 @@ Las historias 1 a 4 son las acordadas en la conversación. Las 5 a 14 están **r
 - OpenAPI 3.1 y Swagger UI en los 13 servicios, con los endpoints `/internal/**` fuera de la spec pública y las rutas de documentación permitidas sin aflojar la validación de `Bearer`.
 - Correlation ID en MDC y respuesta, logs ECS con perfil `docker`, health público y métricas/Prometheus internas protegidas por clave, con contadores de pagos/conflictos y gauges de facturas pendientes y reservas activas.
 - Punto de entrada único en 8080 con `api-gateway`: ruteo a los 13 servicios, timeouts HTTP, CORS por entorno, límite de tamaño, rate limiting por IP con `429`/`Retry-After` y propagación del correlation ID; `identity-service` movido a 8100.
+- RBAC base: roles `BUYER/SELLER/ADMIN/SUPPORT` compartidos, JWT con `roles` + `role` legacy, endpoint interno de asignación de roles, aprobación de vendedores con `ROLE_ADMIN` que asigna `SELLER` en identidad y matriz 401/403 en identidad, vendedores y backoffice.
 - Postgres + Flyway, Docker Compose y CI para reproducir el entorno.
 
-Queda pendiente la Fase 4.4 (RBAC base), sacar la búsqueda/filtros/paginación del catálogo de memoria a SQL, validar `docker compose up --build` con Docker real, y el resto de la deuda por historia anotada en `PROGRESS.md`.
+Quedan pendientes las Fases 5 a 7 del plan, sacar la búsqueda/filtros/paginación del catálogo de memoria a SQL, validar `docker compose up --build` con Docker real, y el resto de la deuda por historia anotada en `PROGRESS.md`.
 
 ## Referencias del PRD
 

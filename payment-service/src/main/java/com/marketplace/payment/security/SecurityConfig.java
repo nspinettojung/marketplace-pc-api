@@ -23,13 +23,20 @@ public class SecurityConfig {
                         .requestMatchers("/actuator", "/actuator/**").permitAll()
                         // El webhook lo llama el proveedor: se autentica con firma, no con JWT.
                         .requestMatchers("/api/v1/payments/webhooks/**").permitAll()
-                        .anyRequest().authenticated())
-                .exceptionHandling(ex -> ex.authenticationEntryPoint((request, response, exception) -> {
-                    response.setStatus(HttpStatus.UNAUTHORIZED.value());
-                    response.setContentType("application/json;charset=UTF-8");
-                    response.getWriter().write("{\"status\":401,\"error\":\"Unauthorized\","
-                            + "\"message\":\"se requiere autenticación\"}");
-                }))
+                        .anyRequest().hasAnyRole("BUYER", "SELLER", "ADMIN", "SUPPORT"))
+                .exceptionHandling(ex -> ex
+                        .authenticationEntryPoint((request, response, exception) -> {
+                            response.setStatus(HttpStatus.UNAUTHORIZED.value());
+                            response.setContentType("application/json;charset=UTF-8");
+                            response.getWriter().write("{\"status\":401,\"error\":\"Unauthorized\","
+                                    + "\"message\":\"se requiere autenticación\"}");
+                        })
+                        .accessDeniedHandler((request, response, exception) -> {
+                            response.setStatus(HttpStatus.FORBIDDEN.value());
+                            response.setContentType("application/json;charset=UTF-8");
+                            response.getWriter().write("{\"status\":403,\"error\":\"Forbidden\","
+                                    + "\"message\":\"permisos insuficientes\"}");
+                        }))
                 .addFilterBefore(new JwtAuthenticationFilter(jwt),
                         UsernamePasswordAuthenticationFilter.class);
         return http.build();

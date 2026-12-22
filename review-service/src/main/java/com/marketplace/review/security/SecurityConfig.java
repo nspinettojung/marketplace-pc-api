@@ -26,15 +26,22 @@ public class SecurityConfig {
                         .requestMatchers("/actuator", "/actuator/**").permitAll()
                         // Listado público de reseñas por producto.
                         .requestMatchers(HttpMethod.GET, "/api/v1/reviews/products/*").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/v1/reviews").authenticated()
-                        .requestMatchers(HttpMethod.GET, "/api/v1/reviews/me").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/reviews").hasAnyRole("BUYER", "SELLER", "ADMIN", "SUPPORT")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/reviews/me").hasAnyRole("BUYER", "SELLER", "ADMIN", "SUPPORT")
                         .anyRequest().permitAll())
-                .exceptionHandling(ex -> ex.authenticationEntryPoint((request, response, exception) -> {
-                    response.setStatus(HttpStatus.UNAUTHORIZED.value());
-                    response.setContentType("application/json;charset=UTF-8");
-                    response.getWriter().write("{\"status\":401,\"error\":\"Unauthorized\","
-                            + "\"message\":\"se requiere autenticación\"}");
-                }))
+                .exceptionHandling(ex -> ex
+                        .authenticationEntryPoint((request, response, exception) -> {
+                            response.setStatus(HttpStatus.UNAUTHORIZED.value());
+                            response.setContentType("application/json;charset=UTF-8");
+                            response.getWriter().write("{\"status\":401,\"error\":\"Unauthorized\","
+                                    + "\"message\":\"se requiere autenticación\"}");
+                        })
+                        .accessDeniedHandler((request, response, exception) -> {
+                            response.setStatus(HttpStatus.FORBIDDEN.value());
+                            response.setContentType("application/json;charset=UTF-8");
+                            response.getWriter().write("{\"status\":403,\"error\":\"Forbidden\","
+                                    + "\"message\":\"permisos insuficientes\"}");
+                        }))
                 .addFilterBefore(new JwtAuthenticationFilter(jwt),
                         UsernamePasswordAuthenticationFilter.class);
         return http.build();

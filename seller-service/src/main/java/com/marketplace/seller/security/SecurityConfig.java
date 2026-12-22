@@ -24,18 +24,25 @@ public class SecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**").permitAll()
                         .requestMatchers("/actuator", "/actuator/**").permitAll()
-                        // Aprobación desde el backoffice; se protege con X-Internal-Api-Key.
-                        .requestMatchers(HttpMethod.POST, "/api/v1/sellers/*/approve").permitAll()
+                        // Aprobación de vendedores: solo administradores.
+                        .requestMatchers(HttpMethod.POST, "/api/v1/sellers/*/approve").hasRole("ADMIN")
                         // Consulta interna de datos fiscales para facturación.
                         .requestMatchers(HttpMethod.GET, "/api/v1/sellers/internal",
                                 "/api/v1/sellers/internal/*").permitAll()
-                        .anyRequest().authenticated())
-                .exceptionHandling(ex -> ex.authenticationEntryPoint((request, response, exception) -> {
-                    response.setStatus(HttpStatus.UNAUTHORIZED.value());
-                    response.setContentType("application/json;charset=UTF-8");
-                    response.getWriter().write("{\"status\":401,\"error\":\"Unauthorized\","
-                            + "\"message\":\"se requiere autenticación\"}");
-                }))
+                        .anyRequest().hasAnyRole("BUYER", "SELLER", "ADMIN", "SUPPORT"))
+                .exceptionHandling(ex -> ex
+                        .authenticationEntryPoint((request, response, exception) -> {
+                            response.setStatus(HttpStatus.UNAUTHORIZED.value());
+                            response.setContentType("application/json;charset=UTF-8");
+                            response.getWriter().write("{\"status\":401,\"error\":\"Unauthorized\","
+                                    + "\"message\":\"se requiere autenticación\"}");
+                        })
+                        .accessDeniedHandler((request, response, exception) -> {
+                            response.setStatus(HttpStatus.FORBIDDEN.value());
+                            response.setContentType("application/json;charset=UTF-8");
+                            response.getWriter().write("{\"status\":403,\"error\":\"Forbidden\","
+                                    + "\"message\":\"permisos insuficientes\"}");
+                        }))
                 .addFilterBefore(new JwtAuthenticationFilter(jwt),
                         UsernamePasswordAuthenticationFilter.class);
         return http.build();

@@ -2,6 +2,7 @@ package com.marketplace.seller.api;
 
 import com.marketplace.seller.catalog.CatalogClient;
 import com.marketplace.seller.catalog.CatalogException;
+import com.marketplace.seller.identity.IdentityRoleClient;
 import com.marketplace.seller.repository.SellerRepository;
 import com.marketplace.seller.security.JwtService;
 import io.jsonwebtoken.Jwts;
@@ -39,6 +40,7 @@ class SellerFlowIntegrationTest {
     @LocalServerPort int port;
 
     @Autowired FakeCatalog catalog;
+    @Autowired FakeIdentity identity;
     @Autowired SellerRepository sellers;
     @Autowired JwtService jwt;
     @Value("${jwt.secret}") String jwtSecret;
@@ -52,6 +54,39 @@ class SellerFlowIntegrationTest {
         @Primary
         FakeCatalog catalogClient() {
             return new FakeCatalog();
+        }
+
+        @Bean
+        @Primary
+        FakeIdentity identityRoleClient() {
+            return new FakeIdentity();
+        }
+    }
+
+    static class FakeIdentity implements IdentityRoleClient {
+
+        record Assignment(String email, String role) {
+        }
+
+        private final List<Assignment> assignments = new ArrayList<>();
+        private RuntimeException failure;
+
+        @Override
+        public void assignRole(String email, String role) {
+            if (failure != null) {
+                throw failure;
+            }
+            assignments.add(new Assignment(email, role));
+        }
+
+        void failWith(int status) {
+            this.failure = new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.valueOf(status), "identity no disponible");
+        }
+
+        void reset() {
+            assignments.clear();
+            failure = null;
         }
     }
 
@@ -124,6 +159,7 @@ class SellerFlowIntegrationTest {
         http = RestClient.builder().baseUrl("http://localhost:" + port).build();
         sellers.deleteAll();
         catalog.reset();
+        identity.reset();
     }
 
     @Test
@@ -173,25 +209,40 @@ class SellerFlowIntegrationTest {
     }
 
     @Test
-    void approvesSellerWithInternalKey() {
+    void approvesSellerAsAdminAndAssignsSellerRole() {
         String sellerId = sellerId(createSeller("ana@example.com", "Ana SA", "20123456789"));
+        String admin = token("admin@example.com", "ADMIN");
 
-        RawResponse first = post("/api/v1/sellers/{id}/approve", sellerId, null, KEY, null);
-        RawResponse second = post("/api/v1/sellers/{id}/approve", sellerId, null, KEY, null);
+        RawResponse first = post("/api/v1/sellers/{id}/approve", sellerId, admin, null, null);
+        RawResponse second = post("/api/v1/sellers/{id}/approve", sellerId, admin, null, null);
 
         assertEquals(200, first.status());
         assertTrue(first.body().contains("\"status\":\"APPROVED\""));
         assertEquals(200, second.status());
         assertTrue(second.body().contains("\"status\":\"APPROVED\""));
+        // La asignación de rol se hace una sola vez, en la transición a APPROVED.
+        assertEquals(List.of(new FakeIdentity.Assignment("ana@example.com", "SELLER")),
+                identity.assignments);
     }
 
     @Test
-    void rejectsApprovalWithoutValidKey() {
+    void rejectsApprovalByRoleMatrixAndRollsBackIfIdentityFails() {
         String sellerId = sellerId(createSeller("ana@example.com", "Ana SA", "20123456789"));
 
         assertEquals(401, post("/api/v1/sellers/{id}/approve", sellerId, null, null, null).status());
-        assertEquals(401, post("/api/v1/sellers/{id}/approve", sellerId, null, "otra-clave", null).status());
-        assertEquals(404, post("/api/v1/sellers/{id}/approve", "no-existe", null, KEY, null).status());
+        assertEquals(403, post("/api/v1/sellers/{id}/approve", sellerId,
+                token("ana@example.com"), null, null).status());
+        assertEquals(403, post("/api/v1/sellers/{id}/approve", sellerId,
+                token("soporte@example.com", "SUPPORT"), null, null).status());
+        assertEquals(404, post("/api/v1/sellers/{id}/approve", "no-existe",
+                token("admin@example.com", "ADMIN"), null, null).status());
+        assertTrue(get("/api/v1/sellers/me", token("ana@example.com")).body()
+                .contains("\"status\":\"PENDING\""));
+        assertTrue(identity.assignments.isEmpty());
+
+        identity.failWith(502);
+        assertEquals(502, post("/api/v1/sellers/{id}/approve", sellerId,
+                token("admin@example.com", "ADMIN"), null, null).status());
         assertTrue(get("/api/v1/sellers/me", token("ana@example.com")).body()
                 .contains("\"status\":\"PENDING\""));
     }
@@ -340,7 +391,8 @@ class SellerFlowIntegrationTest {
     private String approvedSeller(String email) {
         RawResponse created = createSeller(email, "Vendedor SA", "20123456789");
         String sellerId = sellerId(created);
-        assertEquals(200, post("/api/v1/sellers/{id}/approve", sellerId, null, KEY, null).status());
+        assertEquals(200, post("/api/v1/sellers/{id}/approve", sellerId,
+                token("admin@example.com", "ADMIN"), null, null).status());
         return sellerId;
     }
 
@@ -366,10 +418,15 @@ class SellerFlowIntegrationTest {
     }
 
     private String token(String email) {
+        return token(email, "BUYER");
+    }
+
+    private String token(String email, String role) {
         SecretKey key = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
         return Jwts.builder()
                 .subject(email)
-                .claim("role", "BUYER")
+                .claim("role", role)
+                .claim("roles", List.of(role))
                 .signWith(key)
                 .compact();
     }

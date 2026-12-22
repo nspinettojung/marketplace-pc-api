@@ -217,6 +217,7 @@ class ReviewFlowIntegrationTest {
         Instant now = Instant.now();
         return Jwts.builder()
                 .subject(email)
+                .claim("role", "BUYER")
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusSeconds(3600)))
                 .signWith(key)

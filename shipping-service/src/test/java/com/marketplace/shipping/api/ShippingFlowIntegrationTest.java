@@ -501,7 +501,7 @@ class ShippingFlowIntegrationTest {
 
     private String token(String email) {
         SecretKey key = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
-        return Jwts.builder().subject(email).signWith(key).compact();
+        return Jwts.builder().subject(email).claim("role", "BUYER").signWith(key).compact();
     }
 
     private String id(RawResponse response) {

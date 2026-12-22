@@ -8,8 +8,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 
 /**
  * Protege los endpoints de actuator con la clave interna compartida.
@@ -20,7 +18,7 @@ import java.security.MessageDigest;
  */
 public class ActuatorInternalApiKeyFilter extends OncePerRequestFilter {
 
-    static final String API_KEY_HEADER = "X-Internal-Api-Key";
+    static final String API_KEY_HEADER = InternalApiKeys.HEADER;
 
     private final String internalApiKey;
 
@@ -54,10 +52,6 @@ public class ActuatorInternalApiKeyFilter extends OncePerRequestFilter {
     }
 
     private boolean keyMatches(String apiKey) {
-        if (apiKey == null || internalApiKey == null || internalApiKey.isBlank()) {
-            return false;
-        }
-        return MessageDigest.isEqual(apiKey.getBytes(StandardCharsets.UTF_8),
-                internalApiKey.getBytes(StandardCharsets.UTF_8));
+        return InternalApiKeys.matches(apiKey, internalApiKey);
     }
 }

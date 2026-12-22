@@ -254,7 +254,7 @@ class BackofficeReportIntegrationTest {
     void rejectsMissingOrInvalidInternalKey() {
         RawResponse missing = rawGet("/api/v1/backoffice/reports/summary" + JANUARY, null);
         assertEquals(401, missing.status());
-        assertTrue(missing.body().contains("clave interna inválida"));
+        assertTrue(missing.body().contains("se requiere autenticación"));
 
         assertEquals(401, rawGet("/api/v1/backoffice/reports/summary" + JANUARY, "otra").status());
         String sameLengthDifferentKey = KEY.substring(0, KEY.length() - 1) + "X";

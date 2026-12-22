@@ -1,0 +1,2 @@
+ALTER TABLE buyers ADD COLUMN roles VARCHAR(255) NOT NULL DEFAULT 'BUYER';
+UPDATE buyers SET roles = role;

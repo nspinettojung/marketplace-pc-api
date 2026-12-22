@@ -1,6 +1,8 @@
 package com.marketplace.identity.security;
 
 import com.marketplace.identity.repository.BuyerRepository;
+import com.marketplace.security.Roles;
+import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -12,7 +14,6 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.util.List;
 
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
@@ -31,11 +32,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (header != null && header.startsWith("Bearer ")
                 && SecurityContextHolder.getContext().getAuthentication() == null) {
             try {
-                String email = jwt.subjectOf(header.substring(7));
-                buyers.findByEmail(email).ifPresent(buyer ->
+                Claims claims = jwt.claimsOf(header.substring(7));
+                buyers.findByEmail(claims.getSubject()).ifPresent(buyer ->
                         SecurityContextHolder.getContext().setAuthentication(
                                 new UsernamePasswordAuthenticationToken(buyer.getId(), null,
-                                        List.of(new SimpleGrantedAuthority("ROLE_" + buyer.getRole())))));
+                                        Roles.authoritiesOf(buyer.getRoles(), buyer.getRole()).stream()
+                                                .map(SimpleGrantedAuthority::new)
+                                                .toList())));
             } catch (JwtException | IllegalArgumentException exception) {
                 // Token presente pero inválido/vencido: 401 uniforme aunque la ruta sea pública.
                 response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);

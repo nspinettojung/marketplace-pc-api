@@ -56,7 +56,7 @@ public class AuthController {
                 || !encoder.matches(request.password(), buyer.getPasswordHash())) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "credenciales inválidas");
         }
-        return new LoginResponse(jwt.issue(buyer.getEmail(), buyer.getRole()), "Bearer");
+        return new LoginResponse(jwt.issue(buyer.getEmail(), buyer.getRole(), buyer.getRoles()), "Bearer");
     }
 
     @PostMapping("/register")

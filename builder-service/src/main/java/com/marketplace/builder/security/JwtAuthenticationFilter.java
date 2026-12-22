@@ -1,5 +1,6 @@
 package com.marketplace.builder.security;
 
+import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -11,7 +12,6 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.util.List;
 
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
@@ -28,10 +28,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (header != null && header.startsWith("Bearer ")
                 && SecurityContextHolder.getContext().getAuthentication() == null) {
             try {
-                String email = jwt.subjectOf(header.substring(7));
+                Claims claims = jwt.claimsOf(header.substring(7));
                 SecurityContextHolder.getContext().setAuthentication(
-                        new UsernamePasswordAuthenticationToken(email, null,
-                                List.of(new SimpleGrantedAuthority("ROLE_BUYER"))));
+                        new UsernamePasswordAuthenticationToken(claims.getSubject(), null,
+                                jwt.rolesOf(claims).stream()
+                                        .map(SimpleGrantedAuthority::new)
+                                        .toList()));
             } catch (JwtException | IllegalArgumentException exception) {
                 // Token presente pero inválido/vencido: 401 uniforme aunque la ruta sea pública.
                 response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);

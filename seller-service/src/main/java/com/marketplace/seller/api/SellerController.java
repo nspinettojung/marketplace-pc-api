@@ -71,10 +71,8 @@ public class SellerController {
     }
 
     @PostMapping("/{id}/approve")
-    public SellerResponse approve(
-            @PathVariable("id") String id,
-            @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey) {
-        return toResponse(sellers.approve(apiKey, id));
+    public SellerResponse approve(@PathVariable("id") String id) {
+        return toResponse(sellers.approve(id));
     }
 
     @PostMapping("/me/offers")

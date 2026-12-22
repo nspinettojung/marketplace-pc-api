@@ -3,9 +3,12 @@ package com.marketplace.seller.service;
 import com.marketplace.seller.catalog.CatalogClient;
 import com.marketplace.seller.catalog.CatalogClient.OfferSnapshot;
 import com.marketplace.seller.catalog.CatalogException;
+import com.marketplace.seller.identity.IdentityRoleClient;
 import com.marketplace.seller.model.Seller;
 import com.marketplace.seller.model.SellerStatus;
 import com.marketplace.seller.repository.SellerRepository;
+import com.marketplace.security.InternalApiKeys;
+import com.marketplace.security.Roles;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -13,8 +16,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
@@ -33,12 +34,15 @@ public class SellerService {
 
     private final SellerRepository sellers;
     private final CatalogClient catalog;
+    private final IdentityRoleClient identity;
     private final String internalApiKey;
 
     public SellerService(SellerRepository sellers, CatalogClient catalog,
+                         IdentityRoleClient identity,
                          @Value("${internal.api-key}") String internalApiKey) {
         this.sellers = sellers;
         this.catalog = catalog;
+        this.identity = identity;
         this.internalApiKey = internalApiKey;
     }
 
@@ -104,12 +108,19 @@ public class SellerService {
         return sellers.findAllById(parsed);
     }
 
+    /**
+     * Aprueba al vendedor y le asigna el rol SELLER en identity-service.
+     * Si identity falla, la transacción revierte la aprobación.
+     */
     @Transactional
-    public Seller approve(String apiKey, String sellerId) {
-        requireKey(apiKey);
+    public Seller approve(String sellerId) {
         Seller seller = find(sellerId);
-        seller.approve();
-        return sellers.save(seller);
+        if (seller.getStatus() != SellerStatus.APPROVED) {
+            seller.approve();
+            sellers.save(seller);
+            identity.assignRole(seller.getEmail(), Roles.SELLER);
+        }
+        return seller;
     }
 
     public OfferSnapshot publishOffer(String email, String productId, BigDecimal priceArs, int stock) {
@@ -194,10 +205,6 @@ public class SellerService {
     }
 
     private boolean keyMatches(String apiKey) {
-        if (apiKey == null || internalApiKey == null) {
-            return false;
-        }
-        return MessageDigest.isEqual(apiKey.getBytes(StandardCharsets.UTF_8),
-                internalApiKey.getBytes(StandardCharsets.UTF_8));
+        return InternalApiKeys.matches(apiKey, internalApiKey);
     }
 }

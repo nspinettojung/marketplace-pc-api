@@ -22,7 +22,7 @@ Proyecto de portfolio: el foco está en el modelado del dominio, la consistencia
 - **Reseñas**: calificación de productos con compra verificada.
 - **Facturación**: factura de venta y comisión del marketplace, PDF, e idempotencia por orden.
 - **Backoffice**: reportes de GMV, órdenes, conversión, comisiones, top productos y top vendedores, con exportación CSV.
-- **Seguridad**: validación de IDs, textos y cantidades; clave interna comparada en tiempo constante; `401` uniforme para `Bearer` inválido o vencido; secretos obligatorios por entorno en Docker y guard de arranque que rechaza los defaults de desarrollo.
+- **Seguridad**: validación de IDs, textos y cantidades; RBAC con roles `BUYER/SELLER/ADMIN/SUPPORT`; clave interna comparada en tiempo constante; `401` uniforme para `Bearer` inválido o vencido y `403` para permisos insuficientes; secretos obligatorios por entorno en Docker y guard de arranque que rechaza los defaults de desarrollo.
 
 ## Arquitectura
 
@@ -104,8 +104,8 @@ Sin `.env`, Compose falla a propósito (`${VAR:?}`). La imagen final corre con u
 ## API
 
 - Base recomendada: `http://localhost:8080/api/v1` (gateway); cada servicio también sigue respondiendo en su puerto directo.
-- Autenticación de comprador: `Authorization: Bearer <jwt>`
-- Llamadas internas entre servicios: `X-Internal-Api-Key: <clave>`
+- Autenticación: `Authorization: Bearer <jwt>`; el JWT incluye `roles` (`BUYER`, `SELLER`, `ADMIN`, `SUPPORT`) y conserva `role` por compatibilidad. `POST /api/v1/sellers/{id}/approve` exige `ROLE_ADMIN` y asigna `SELLER` al vendedor; `backoffice-service` acepta `ADMIN`/`SUPPORT` o clave interna.
+- Llamadas internas entre servicios: `X-Internal-Api-Key: <clave>` (incluye `POST /internal/users/{email}/role` en `identity-service`)
 - Errores uniformes en JSON, con validación de entrada y límites explícitos.
 - Documentación interactiva por servicio: `http://localhost:<puerto>/v3/api-docs` (OpenAPI 3.1) y `http://localhost:<puerto>/swagger-ui.html`. Los endpoints `/internal/**` no aparecen en la spec pública.
 - Observabilidad por servicio: `GET /actuator/health` es público; `GET /actuator/prometheus` y el resto de `/actuator/**` requieren `X-Internal-Api-Key`. Toda respuesta lleva `X-Correlation-Id` (se propaga o se genera) y los logs del perfil `docker` son JSON ECS con ese ID.
@@ -118,8 +118,9 @@ Sin `.env`, Compose falla a propósito (`${VAR:?}`). La imagen final corre con u
 - Fase 4.1: OpenAPI 3.1 y Swagger UI en los 13 servicios, con los endpoints internos excluidos de la spec pública.
 - Fase 4.2: correlation ID, logs ECS en `docker`, actuator/Prometheus protegido y métricas de negocio (pagos, stock, facturas pendientes y reservas).
 - Fase 4.3: `api-gateway` en 8080 con ruteo a los 13 servicios, CORS configurable, rate limiting por IP, límite de request y correlación propagada; `identity-service` en 8100.
-- Suite: **326 tests, 0 fallos**.
-- Próximas fases (4.4 a 7): RBAC, devoluciones/reembolsos/conciliación/split, catálogo en SQL con moderación e imágenes, refresh tokens, login con Google, datos fiscales y administración.
+- Fase 4.4: RBAC base (roles compartidos, `roles` + `role` en JWT, asignación interna de roles, aprobación `ROLE_ADMIN` → `SELLER` y matriz 401/403). Fase 4 completa.
+- Suite: **338 tests, 0 fallos**.
+- Próximas fases (5 a 7): devoluciones/reembolsos/conciliación/split, catálogo en SQL con moderación e imágenes, refresh tokens, login con Google, datos fiscales y administración.
 
 ## Limitaciones conocidas
 
