@@ -14,19 +14,19 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
-import java.io.BufferedReader;
+import com.sun.net.httpserver.HttpServer;
+
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
+import java.io.InputStream;
 import java.net.InetAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
@@ -157,28 +157,49 @@ class GatewayIntegrationTest {
     }
 
     /**
-     * Servidor HTTP mínimo que devuelve 200 y guarda la ruta y las cabeceras recibidas.
+     * Servidor HTTP mínimo que consume el cuerpo, devuelve 200 y guarda la ruta y las cabeceras recibidas.
      */
     private static final class RecordingStub implements AutoCloseable {
 
-        private final ServerSocket server;
-        private final Thread thread;
+        private final HttpServer server;
         private final BlockingQueue<Recorded> records = new LinkedBlockingQueue<>();
-        private volatile boolean running = true;
 
         private RecordingStub() {
             try {
-                server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+                server = HttpServer.create(
+                        new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
             } catch (IOException exception) {
                 throw new IllegalStateException("no se pudo abrir el servidor de prueba", exception);
             }
-            thread = new Thread(this::serve, "gateway-test-downstream");
-            thread.setDaemon(true);
-            thread.start();
+            server.setExecutor(Executors.newCachedThreadPool(runnable -> {
+                Thread thread = new Thread(runnable, "gateway-test-downstream");
+                thread.setDaemon(true);
+                return thread;
+            }));
+            server.createContext("/", exchange -> {
+                try (InputStream body = exchange.getRequestBody()) {
+                    body.transferTo(java.io.OutputStream.nullOutputStream());
+                }
+                Map<String, String> headers = new HashMap<>();
+                exchange.getRequestHeaders().forEach((name, values) -> {
+                    if (!values.isEmpty()) {
+                        headers.put(name.toLowerCase(Locale.ROOT), values.getFirst());
+                    }
+                });
+                records.add(new Recorded(exchange.getRequestURI().getPath(), headers));
+
+                byte[] response = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json; charset=UTF-8");
+                exchange.sendResponseHeaders(200, response.length);
+                try (var output = exchange.getResponseBody()) {
+                    output.write(response);
+                }
+            });
+            server.start();
         }
 
         private int port() {
-            return server.getLocalPort();
+            return server.getAddress().getPort();
         }
 
         private Recorded awaitRecord() throws InterruptedException {
@@ -193,60 +214,9 @@ class GatewayIntegrationTest {
             records.clear();
         }
 
-        private void serve() {
-            while (running) {
-                try (Socket socket = server.accept()) {
-                    handle(socket);
-                } catch (IOException exception) {
-                    if (running) {
-                        thread.interrupt();
-                    }
-                }
-            }
-        }
-
-        private void handle(Socket socket) throws IOException {
-            socket.setSoTimeout(5000);
-            BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
-            String requestLine = reader.readLine();
-            Map<String, String> headers = new HashMap<>();
-            String line;
-            while ((line = reader.readLine()) != null && !line.isEmpty()) {
-                int separator = line.indexOf(':');
-                if (separator > 0) {
-                    headers.put(line.substring(0, separator).trim().toLowerCase(Locale.ROOT),
-                            line.substring(separator + 1).trim());
-                }
-            }
-            if (requestLine != null) {
-                String[] parts = requestLine.split(" ");
-                records.add(new Recorded(parts.length > 1 ? parts[1] : "", headers));
-            }
-
-            byte[] body = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
-            OutputStream output = socket.getOutputStream();
-            output.write(("HTTP/1.1 200 OK\r\n"
-                    + "Content-Type: application/json; charset=UTF-8\r\n"
-                    + "Content-Length: " + body.length + "\r\n"
-                    + "Connection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
-            output.write(body);
-            output.flush();
-        }
-
         @Override
         public void close() {
-            running = false;
-            try {
-                server.close();
-            } catch (IOException ignored) {
-                // El hilo ya terminó.
-            }
-            try {
-                thread.join(1000);
-            } catch (InterruptedException exception) {
-                Thread.currentThread().interrupt();
-            }
+            server.stop(0);
         }
     }
 }
