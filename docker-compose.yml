@@ -25,8 +25,46 @@ services:
       SPRING_DATASOURCE_PASSWORD: marketplace
       JWT_SECRET: ${JWT_SECRET:?definir JWT_SECRET en .env}
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:?definir INTERNAL_API_KEY en .env}
-    ports: ["8080:8080"]
+    ports: ["8100:8100"]
     depends_on: { postgres: { condition: service_healthy } }
+
+  api-gateway:
+    build: { context: ., dockerfile: Dockerfile, args: { SERVICE: api-gateway } }
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?definir INTERNAL_API_KEY en .env}
+      IDENTITY_URL: http://identity-service:8100
+      CATALOG_URL: http://catalog-service:8081
+      CART_URL: http://cart-service:8082
+      ORDER_URL: http://order-service:8083
+      PAYMENT_URL: http://payment-service:8084
+      INVENTORY_URL: http://inventory-service:8085
+      SELLER_URL: http://seller-service:8086
+      COMPATIBILITY_URL: http://compatibility-service:8087
+      BUILDER_URL: http://builder-service:8088
+      SHIPPING_URL: http://shipping-service:8089
+      REVIEW_URL: http://review-service:8090
+      INVOICING_URL: http://invoicing-service:8091
+      BACKOFFICE_URL: http://backoffice-service:8092
+      GATEWAY_CORS_ALLOWED_ORIGINS: ${GATEWAY_CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:5173}
+      GATEWAY_RATE_LIMIT_RPS: ${GATEWAY_RATE_LIMIT_RPS:-20}
+      GATEWAY_RATE_LIMIT_BURST: ${GATEWAY_RATE_LIMIT_BURST:-40}
+      GATEWAY_MAX_REQUEST_SIZE: ${GATEWAY_MAX_REQUEST_SIZE:-1MB}
+    ports: ["8080:8080"]
+    depends_on:
+      - identity-service
+      - catalog-service
+      - cart-service
+      - order-service
+      - payment-service
+      - inventory-service
+      - seller-service
+      - compatibility-service
+      - builder-service
+      - shipping-service
+      - review-service
+      - invoicing-service
+      - backoffice-service
 
   catalog-service:
     build: { context: ., dockerfile: Dockerfile, args: { SERVICE: catalog-service } }

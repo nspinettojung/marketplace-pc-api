@@ -26,17 +26,19 @@ Proyecto de portfolio: el foco está en el modelado del dominio, la consistencia
 
 ## Arquitectura
 
-- 13 servicios Spring Boot + el módulo compartido `security-common`.
+- `api-gateway` en 8080 como punto de entrada único + 13 servicios Spring Boot y el módulo compartido `security-common`.
 - Una base de datos por servicio (PostgreSQL en Docker, H2 en local/tests) y migraciones Flyway.
 - Comunicación síncrona por REST entre servicios; sin broker de mensajes por ahora.
-- Seguridad con JWT propio (HS256) y `X-Internal-Api-Key` para llamadas servicio a servicio.
+- Seguridad con JWT propio (HS256) y `X-Internal-Api-Key` para llamadas servicio a servicio; el gateway propaga la request pero no reemplaza esas defensas.
+- CORS configurable, límite de tamaño de request y rate limiting por IP en memoria en el gateway.
 - Contratos bajo `/api/v1`, montos en ARS y mensajes en español.
 
 ### Servicios y puertos
 
 | Servicio | Responsabilidad | Puerto |
 |---|---|---|
-| `identity-service` | Registro, login, JWT y datos del comprador | 8080 |
+| `api-gateway` | Punto de entrada único, CORS, rate limit y ruteo | 8080 |
+| `identity-service` | Registro, login, JWT y datos del comprador | 8100 |
 | `catalog-service` | Productos, ofertas, búsqueda y stock | 8081 |
 | `cart-service` | Carrito invitado y registrado | 8082 |
 | `order-service` | Órdenes, subórdenes y estados | 8083 |
@@ -54,7 +56,7 @@ Proyecto de portfolio: el foco está en el modelado del dominio, la consistencia
 
 - Java 25
 - Spring Boot 4.2
-- Spring Data JPA, Spring Security, Spring Web
+- Spring Data JPA, Spring Security, Spring Web, Spring Cloud Gateway WebMVC
 - Maven (multi-módulo)
 - H2 para local y tests; PostgreSQL 17 para Docker
 - Flyway
@@ -80,7 +82,14 @@ $env:SPRING_PROFILES_ACTIVE = "local"
 mvn -pl catalog-service -Plocal spring-boot:run
 ```
 
-Repetir con el módulo que se quiera levantar. `identity-service` también requiere `-Plocal`.
+Repetir con el módulo que se quiera levantar. `identity-service` también requiere `-Plocal` y escucha en 8100. Para entrar por el gateway, levantar primero `identity-service` y después `api-gateway`:
+
+```powershell
+mvn -pl identity-service -Plocal spring-boot:run   # 8100
+mvn -pl api-gateway spring-boot:run               # 8080
+```
+
+Las URLs de destino del gateway se pueden sobreescribir con `IDENTITY_URL`, `CATALOG_URL`, etc.
 
 ### Docker Compose
 
@@ -94,12 +103,13 @@ Sin `.env`, Compose falla a propósito (`${VAR:?}`). La imagen final corre con u
 
 ## API
 
-- Base: `http://localhost:<puerto>/api/v1`
+- Base recomendada: `http://localhost:8080/api/v1` (gateway); cada servicio también sigue respondiendo en su puerto directo.
 - Autenticación de comprador: `Authorization: Bearer <jwt>`
 - Llamadas internas entre servicios: `X-Internal-Api-Key: <clave>`
 - Errores uniformes en JSON, con validación de entrada y límites explícitos.
 - Documentación interactiva por servicio: `http://localhost:<puerto>/v3/api-docs` (OpenAPI 3.1) y `http://localhost:<puerto>/swagger-ui.html`. Los endpoints `/internal/**` no aparecen en la spec pública.
 - Observabilidad por servicio: `GET /actuator/health` es público; `GET /actuator/prometheus` y el resto de `/actuator/**` requieren `X-Internal-Api-Key`. Toda respuesta lleva `X-Correlation-Id` (se propaga o se genera) y los logs del perfil `docker` son JSON ECS con ese ID.
+- Gateway: el gateway propaga el correlation ID al servicio destino y responde preflight CORS. Los orígenes permitidos se configuran con `GATEWAY_CORS_ALLOWED_ORIGINS` (default `http://localhost:3000,http://localhost:5173`); el límite por IP usa `GATEWAY_RATE_LIMIT_RPS`/`GATEWAY_RATE_LIMIT_BURST` y devuelve `429` con `Retry-After`; `GATEWAY_MAX_REQUEST_SIZE` (default `1MB`) limita el cuerpo. La cabecera `X-Gateway-Route` identifica el servicio elegido.
 
 ## Estado del proyecto
 
@@ -107,15 +117,16 @@ Sin `.env`, Compose falla a propósito (`${VAR:?}`). La imagen final corre con u
 - Fases 1 a 3.3: reproducibilidad con Postgres/Flyway/Docker/CI, facturación resiliente, reservas vencidas, reintento de pago, atomicidad/idempotencia, validación de entrada, hardening de tokens y secretos.
 - Fase 4.1: OpenAPI 3.1 y Swagger UI en los 13 servicios, con los endpoints internos excluidos de la spec pública.
 - Fase 4.2: correlation ID, logs ECS en `docker`, actuator/Prometheus protegido y métricas de negocio (pagos, stock, facturas pendientes y reservas).
-- Suite: **304 tests, 0 fallos**.
-- Próximas fases (4.3 a 7): gateway y RBAC, devoluciones/reembolsos/conciliación/split, catálogo en SQL con moderación e imágenes, refresh tokens, login con Google, datos fiscales y administración.
+- Fase 4.3: `api-gateway` en 8080 con ruteo a los 13 servicios, CORS configurable, rate limiting por IP, límite de request y correlación propagada; `identity-service` en 8100.
+- Suite: **326 tests, 0 fallos**.
+- Próximas fases (4.4 a 7): RBAC, devoluciones/reembolsos/conciliación/split, catálogo en SQL con moderación e imágenes, refresh tokens, login con Google, datos fiscales y administración.
 
 ## Limitaciones conocidas
 
 - Las integraciones externas (Mercado Pago, ARCA y operadores logísticos) están simuladas o en sandbox; no hay validación productiva.
 - La búsqueda y los filtros del catálogo todavía se resuelven en memoria; el pasaje a SQL está planificado.
 - Sin Kafka/RabbitMQ, Redis, Elasticsearch ni trazas distribuidas por ahora: hay correlation ID y métricas por servicio, sin colector central.
-- La spec OpenAPI se genera en runtime sin descripciones ni ejemplos por campo, y Swagger UI no tiene autenticación propia (se protegerá en el gateway).
+- La spec OpenAPI se genera en runtime sin descripciones ni ejemplos por campo; Swagger UI sigue sirviéndose desde cada servicio y el gateway no lo expone.
 - Los defaults de desarrollo de JWT y clave interna están versionados solo para local/test; el perfil `docker` los rechaza.
 
 ## Documentación

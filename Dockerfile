@@ -3,6 +3,7 @@ FROM maven:3.9-eclipse-temurin-25 AS build
 WORKDIR /workspace
 COPY pom.xml .
 # copy module poms first for dependency caching
+COPY api-gateway/pom.xml api-gateway/pom.xml
 COPY backoffice-service/pom.xml backoffice-service/pom.xml
 COPY builder-service/pom.xml builder-service/pom.xml
 COPY cart-service/pom.xml cart-service/pom.xml
