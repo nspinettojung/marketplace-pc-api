@@ -119,7 +119,7 @@ Sin `.env`, Compose falla a propósito (`${VAR:?}`). La imagen final corre con u
 - Fase 4.2: correlation ID, logs ECS en `docker`, actuator/Prometheus protegido y métricas de negocio (pagos, stock, facturas pendientes y reservas).
 - Fase 4.3: `api-gateway` en 8080 con ruteo a los 13 servicios, CORS configurable, rate limiting por IP, límite de request y correlación propagada; `identity-service` en 8100.
 - Fase 4.4: RBAC base (roles compartidos, `roles` + `role` en JWT, asignación interna de roles, aprobación `ROLE_ADMIN` → `SELLER` y matriz 401/403). Fase 4 completa.
-- Suite: **338 tests, 0 fallos**.
+- Suite: **339 tests, 0 fallos**.
 - Próximas fases (5 a 7): devoluciones/reembolsos/conciliación/split, catálogo en SQL con moderación e imágenes, refresh tokens, login con Google, datos fiscales y administración.
 
 ## Limitaciones conocidas

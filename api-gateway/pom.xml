@@ -19,6 +19,10 @@
             <version>5.1.0</version>
         </dependency>
         <dependency>
+            <groupId>org.apache.httpcomponents.client5</groupId>
+            <artifactId>httpclient5</artifactId>
+        </dependency>
+        <dependency>
             <groupId>com.marketplace</groupId>
             <artifactId>security-common</artifactId>
             <version>0.0.1-SNAPSHOT</version>

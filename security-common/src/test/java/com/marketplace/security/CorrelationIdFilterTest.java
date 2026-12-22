@@ -83,6 +83,22 @@ class CorrelationIdFilterTest {
         assertEquals("reutilizado", response.getHeader(CorrelationIds.HEADER));
     }
 
+    @Test
+    void keepsSingleCorrelationHeaderWhenDownstreamAddsIt() throws Exception {
+        MockHttpServletRequest request = request("cli-123-abc");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilter(request, response, (req, res) -> {
+            var httpResponse = (jakarta.servlet.http.HttpServletResponse) res;
+            httpResponse.addHeader(CorrelationIds.HEADER, "cli-123-abc");
+            httpResponse.addHeader("Otra-Cabecera", "valor");
+        });
+
+        assertEquals(1, response.getHeaders(CorrelationIds.HEADER).size());
+        assertEquals("cli-123-abc", response.getHeader(CorrelationIds.HEADER));
+        assertEquals("valor", response.getHeader("Otra-Cabecera"));
+    }
+
     private static MockHttpServletRequest request(String correlationId) {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/prueba");
         if (correlationId != null) {

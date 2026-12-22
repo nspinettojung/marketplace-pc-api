@@ -4,6 +4,7 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpServletResponseWrapper;
 import org.slf4j.MDC;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -40,8 +41,20 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
         String previous = MDC.get(CorrelationIds.MDC_KEY);
         MDC.put(CorrelationIds.MDC_KEY, correlationId);
         response.setHeader(CorrelationIds.HEADER, correlationId);
+        // Un proxy (gateway) puede añadir la cabecera del downstream: se fuerza un único valor canónico.
+        HttpServletResponse wrapped = new HttpServletResponseWrapper(response) {
+            @Override
+            public void addHeader(String name, String value) {
+                if (CorrelationIds.HEADER.equalsIgnoreCase(name)) {
+                    setHeader(name, value);
+                }
+                else {
+                    super.addHeader(name, value);
+                }
+            }
+        };
         try {
-            filterChain.doFilter(request, response);
+            filterChain.doFilter(request, wrapped);
         } finally {
             if (previous == null) {
                 MDC.remove(CorrelationIds.MDC_KEY);
