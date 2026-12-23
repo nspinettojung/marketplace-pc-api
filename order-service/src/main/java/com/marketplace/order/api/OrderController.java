@@ -3,6 +3,7 @@ package com.marketplace.order.api;
 import com.marketplace.order.model.Order;
 import com.marketplace.order.model.OrderItem;
 import com.marketplace.order.model.SubOrder;
+import com.marketplace.order.repository.SubOrderStatusHistoryRepository;
 import com.marketplace.order.service.OrderService;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
@@ -20,24 +21,33 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/orders")
 public class OrderController {
 
     private final OrderService orders;
+    private final SubOrderStatusHistoryRepository statusHistory;
 
-    public OrderController(OrderService orders) {
+    public OrderController(OrderService orders, SubOrderStatusHistoryRepository statusHistory) {
         this.orders = orders;
+        this.statusHistory = statusHistory;
     }
 
     public record ItemResponse(String offerId, String productId, String name,
                                BigDecimal unitPriceArs, int quantity, BigDecimal subtotal) {
     }
 
+    public record StatusHistoryResponse(String status, Instant changedAt, String note) {
+    }
+
     public record SubOrderResponse(String id, String sellerId, String status,
-                                   BigDecimal subtotalArs, List<ItemResponse> items) {
+                                   BigDecimal subtotalArs, List<ItemResponse> items,
+                                   Instant deliveredAt, List<StatusHistoryResponse> history) {
     }
 
     public record OrderResponse(String id, String buyerEmail, Instant createdAt, BigDecimal totalArs,
@@ -113,6 +123,45 @@ public class OrderController {
         return orders.report(from, to, apiKey).stream().map(this::toResponse).toList();
     }
 
+    @PostMapping("/{orderId}/sub-orders/{subOrderId}/returns")
+    public ResponseEntity<OrderService.ReturnResponse> createReturn(
+            Authentication authentication,
+            @PathVariable("orderId") String orderId,
+            @PathVariable("subOrderId") String subOrderId,
+            @RequestBody OrderService.CreateReturnRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(orders.createReturn(authentication.getName(), orderId, subOrderId, request));
+    }
+
+    @GetMapping("/returns")
+    public List<OrderService.ReturnResponse> myReturns(Authentication authentication) {
+        return orders.myReturns(authentication.getName());
+    }
+
+    @GetMapping("/returns/{id}")
+    public OrderService.ReturnResponse returnDetail(
+            Authentication authentication,
+            @PathVariable("id") String id) {
+        boolean staff = authentication.getAuthorities().stream()
+                .anyMatch(authority -> authority.getAuthority().equals("ROLE_ADMIN")
+                        || authority.getAuthority().equals("ROLE_SUPPORT"));
+        return orders.getReturnFor(id, authentication.getName(), staff);
+    }
+
+    @PostMapping("/returns/{id}/approve")
+    public OrderService.ReturnResponse approveReturn(
+            @PathVariable("id") String id,
+            @RequestBody(required = false) OrderService.ResolveReturnRequest request) {
+        return orders.approveReturn(id, request);
+    }
+
+    @PostMapping("/returns/{id}/reject")
+    public OrderService.ReturnResponse rejectReturn(
+            @PathVariable("id") String id,
+            @RequestBody(required = false) OrderService.ResolveReturnRequest request) {
+        return orders.rejectReturn(id, request);
+    }
+
     @GetMapping("/sub-orders/{id}")
     public OrderService.SubOrderDetail subOrder(
             @PathVariable("id") String id,
@@ -133,19 +182,31 @@ public class OrderController {
     }
 
     private OrderResponse toResponse(Order order) {
+        List<String> subOrderIds = order.getSubOrders().stream()
+                .map(SubOrder::getId)
+                .toList();
+        Map<String, List<StatusHistoryResponse>> bySubOrder = new HashMap<>();
+        if (!subOrderIds.isEmpty()) {
+            for (var entry : statusHistory.findBySubOrderIdInOrderByChangedAtAscIdAsc(subOrderIds)) {
+                bySubOrder.computeIfAbsent(entry.getSubOrderId(), ignored -> new ArrayList<>())
+                        .add(new StatusHistoryResponse(entry.getStatus().name(),
+                                entry.getChangedAt(), entry.getNote()));
+            }
+        }
         List<SubOrderResponse> subOrders = order.getSubOrders().stream()
-                .map(this::toResponse)
+                .map(subOrder -> toResponse(subOrder,
+                        bySubOrder.getOrDefault(subOrder.getId(), List.of())))
                 .toList();
         return new OrderResponse(order.getId(), order.getBuyerEmail(), order.getCreatedAt(),
                 order.getTotalArs(), order.getStatus().name(), subOrders);
     }
 
-    private SubOrderResponse toResponse(SubOrder subOrder) {
+    private SubOrderResponse toResponse(SubOrder subOrder, List<StatusHistoryResponse> history) {
         List<ItemResponse> items = subOrder.getItems().stream()
                 .map(this::toResponse)
                 .toList();
         return new SubOrderResponse(subOrder.getId(), subOrder.getSellerId(), subOrder.getStatus().name(),
-                subOrder.getSubtotalArs(), items);
+                subOrder.getSubtotalArs(), items, subOrder.getDeliveredAt(), history);
     }
 
     private ItemResponse toResponse(OrderItem item) {

@@ -32,6 +32,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/orders/internal/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/orders/sub-orders/*").permitAll()
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/orders/sub-orders/*/status").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/orders/returns/*/approve").hasAnyRole("ADMIN", "SUPPORT")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/orders/returns/*/reject").hasAnyRole("ADMIN", "SUPPORT")
                         .anyRequest().hasAnyRole("BUYER", "SELLER", "ADMIN", "SUPPORT"))
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint((request, response, exception) -> {

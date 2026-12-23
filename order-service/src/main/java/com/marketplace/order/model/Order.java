@@ -74,15 +74,36 @@ public class Order {
      */
     public void refreshStatusFromSubOrders() {
         if (status != OrderStatus.PAID && status != OrderStatus.PREPARING
-                && status != OrderStatus.SHIPPED && status != OrderStatus.DELIVERED) {
+                && status != OrderStatus.SHIPPED && status != OrderStatus.DELIVERED
+                && status != OrderStatus.RETURN_REQUESTED && status != OrderStatus.REFUNDED) {
             return;
         }
-        boolean allDelivered = subOrders.stream()
+        boolean allRefunded = subOrders.stream()
+                .allMatch(subOrder -> subOrder.getStatus() == OrderStatus.REFUNDED);
+        boolean anyReturnRequested = subOrders.stream()
+                .anyMatch(subOrder -> subOrder.getStatus() == OrderStatus.RETURN_REQUESTED);
+        if (allRefunded) {
+            status = OrderStatus.REFUNDED;
+            return;
+        }
+        if (anyReturnRequested) {
+            status = OrderStatus.RETURN_REQUESTED;
+            return;
+        }
+        // Las subórdenes reembolsadas no hacen retroceder el estado global de la
+        // orden: se excluyen del cálculo mientras quede alguna suborden activa.
+        List<SubOrder> active = subOrders.stream()
+                .filter(subOrder -> subOrder.getStatus() != OrderStatus.REFUNDED)
+                .toList();
+        if (active.isEmpty()) {
+            return;
+        }
+        boolean allDelivered = active.stream()
                 .allMatch(subOrder -> subOrder.getStatus() == OrderStatus.DELIVERED);
-        boolean allShipped = subOrders.stream()
+        boolean allShipped = active.stream()
                 .allMatch(subOrder -> subOrder.getStatus() == OrderStatus.SHIPPED
                         || subOrder.getStatus() == OrderStatus.DELIVERED);
-        boolean anyInProgress = subOrders.stream()
+        boolean anyInProgress = active.stream()
                 .anyMatch(subOrder -> subOrder.getStatus() == OrderStatus.PREPARING
                         || subOrder.getStatus() == OrderStatus.SHIPPED
                         || subOrder.getStatus() == OrderStatus.DELIVERED);

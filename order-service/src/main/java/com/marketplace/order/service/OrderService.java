@@ -12,9 +12,14 @@ import com.marketplace.order.model.CheckoutIdempotency;
 import com.marketplace.order.model.Order;
 import com.marketplace.order.model.OrderItem;
 import com.marketplace.order.model.OrderStatus;
+import com.marketplace.order.model.ReturnRequest;
+import com.marketplace.order.model.ReturnStatus;
 import com.marketplace.order.model.SubOrder;
+import com.marketplace.order.model.SubOrderStatusHistory;
 import com.marketplace.order.repository.CheckoutIdempotencyRepository;
 import com.marketplace.order.repository.OrderRepository;
+import com.marketplace.order.repository.ReturnRequestRepository;
+import com.marketplace.order.repository.SubOrderStatusHistoryRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -24,6 +29,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -41,20 +47,28 @@ public class OrderService {
 
     private final OrderRepository orders;
     private final CheckoutIdempotencyRepository idempotency;
+    private final ReturnRequestRepository returns;
+    private final SubOrderStatusHistoryRepository history;
     private final CartClient cart;
     private final CatalogClient catalog;
     private final InventoryClient inventory;
     private final String internalApiKey;
+    private final Duration returnWindow;
 
     public OrderService(OrderRepository orders, CheckoutIdempotencyRepository idempotency,
+                        ReturnRequestRepository returns, SubOrderStatusHistoryRepository history,
                         CartClient cart, CatalogClient catalog, InventoryClient inventory,
-                        @Value("${internal.api-key}") String internalApiKey) {
+                        @Value("${internal.api-key}") String internalApiKey,
+                        @Value("${returns.window-days:10}") int returnWindowDays) {
         this.orders = orders;
         this.idempotency = idempotency;
+        this.returns = returns;
+        this.history = history;
         this.cart = cart;
         this.catalog = catalog;
         this.inventory = inventory;
         this.internalApiKey = internalApiKey;
+        this.returnWindow = Duration.ofDays(returnWindowDays);
     }
 
     public record CheckoutResult(Order order, boolean replayed) {
@@ -134,6 +148,8 @@ public class OrderService {
                 order.addSubOrder(new SubOrder(UUID.randomUUID().toString(), sellerId,
                         OrderStatus.PENDING_PAYMENT, sellerItems)));
         Order saved = orders.save(order);
+        saved.getSubOrders().forEach(subOrder ->
+                recordHistory(subOrder.getId(), subOrder.getStatus(), saved.getCreatedAt(), "checkout"));
         if (key != null) {
             idempotency.save(new CheckoutIdempotency(buyerEmail, key, saved.getId(),
                     Instant.now()));
@@ -193,6 +209,9 @@ public class OrderService {
                     "la orden no está pendiente de pago");
         }
         order.markPaid();
+        Instant now = Instant.now();
+        order.getSubOrders().forEach(subOrder ->
+                recordHistory(subOrder.getId(), OrderStatus.PAID, now, "payment-approved"));
         return orders.save(order);
     }
 
@@ -210,6 +229,9 @@ public class OrderService {
                     "la orden ya no se puede cancelar");
         }
         order.cancel();
+        Instant now = Instant.now();
+        order.getSubOrders().forEach(subOrder ->
+                recordHistory(subOrder.getId(), OrderStatus.CANCELLED, now, "payment-rejected"));
         return orders.save(order);
     }
 
@@ -276,7 +298,18 @@ public class OrderService {
     }
 
     public record SubOrderDetail(String id, String orderId, String buyerEmail, String sellerId,
-                                 String status) {
+                                 String status, Instant deliveredAt) {
+    }
+
+    public record ReturnResponse(String id, String orderId, String subOrderId, String buyerEmail,
+                                 String reason, String status, Instant createdAt,
+                                 Instant resolvedAt, String resolutionNote) {
+    }
+
+    public record CreateReturnRequest(String reason) {
+    }
+
+    public record ResolveReturnRequest(String note) {
     }
 
     /**
@@ -304,16 +337,152 @@ public class OrderService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "transición inválida de " + subOrder.getStatus() + " a " + target);
         }
+        Instant now = Instant.now();
         switch (target) {
             case PREPARING -> subOrder.markPreparing();
             case SHIPPED -> subOrder.markShipped();
-            case DELIVERED -> subOrder.markDelivered();
+            case DELIVERED -> subOrder.markDelivered(now);
             default -> throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "estado no soportado para una suborden: " + target);
         }
+        recordHistory(subOrder.getId(), target, now, "shipping");
         order.refreshStatusFromSubOrders();
         Order saved = orders.save(order);
         return detail(saved, findSubOrder(saved, subOrderId));
+    }
+
+    public ReturnResponse createReturn(String buyerEmail, String orderId, String subOrderId,
+                                        CreateReturnRequest request) {
+        requireId(orderId, "orderId");
+        requireId(subOrderId, "subOrderId");
+        if (request == null || request.reason() == null || request.reason().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "reason es obligatorio");
+        }
+        String reason = request.reason().trim();
+        if (reason.length() > 500) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "reason no puede superar los 500 caracteres");
+        }
+        Order order = detail(buyerEmail, orderId);
+        SubOrder subOrder = findSubOrder(order, subOrderId);
+        if (returns.existsBySubOrderIdAndStatus(subOrderId, ReturnStatus.PENDING)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "ya existe una solicitud de devolución abierta para la suborden");
+        }
+        if (subOrder.getStatus() != OrderStatus.DELIVERED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "solo se pueden devolver subórdenes entregadas");
+        }
+        if (subOrder.getDeliveredAt() == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "la suborden no tiene fecha de entrega registrada");
+        }
+        Instant now = Instant.now();
+        if (subOrder.getDeliveredAt().plus(returnWindow).isBefore(now)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "la ventana de devolución venció");
+        }
+        ReturnRequest created = returns.save(new ReturnRequest(UUID.randomUUID().toString(),
+                order.getId(), subOrder.getId(), buyerEmail, reason, now));
+        subOrder.markReturnRequested();
+        recordHistory(subOrder.getId(), OrderStatus.RETURN_REQUESTED, now, "return-requested:" + created.getId());
+        order.refreshStatusFromSubOrders();
+        orders.save(order);
+        return toResponse(created);
+    }
+
+    public List<ReturnResponse> myReturns(String buyerEmail) {
+        return returns.findByBuyerEmailOrderByCreatedAtDesc(buyerEmail).stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    public ReturnResponse getReturnFor(String id, String buyerEmail, boolean staff) {
+        ReturnRequest returnRequest = findReturn(id);
+        if (!staff && !returnRequest.getBuyerEmail().equals(buyerEmail)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "la devolución pertenece a otro comprador");
+        }
+        return toResponse(returnRequest);
+    }
+
+    public ReturnResponse approveReturn(String id, ResolveReturnRequest request) {
+        ReturnRequest returnRequest = findReturn(id);
+        if (returnRequest.getStatus() == ReturnStatus.APPROVED
+                || returnRequest.getStatus() == ReturnStatus.REFUNDED) {
+            return toResponse(returnRequest);
+        }
+        if (returnRequest.getStatus() != ReturnStatus.PENDING) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "la solicitud no está pendiente");
+        }
+        Order order = find(returnRequest.getOrderId());
+        SubOrder subOrder = findSubOrder(order, returnRequest.getSubOrderId());
+        if (subOrder.getStatus() != OrderStatus.RETURN_REQUESTED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "la suborden no está en estado de devolución solicitada");
+        }
+        Instant now = Instant.now();
+        String note = normalizeNote(request);
+        // Fase 5.1: aprobación marca la devolución como reembolsada a nivel de negocio.
+        // Fase 5.2 reemplazará esto por orquestación real de reembolso.
+        returnRequest.markApproved(now, note);
+        returnRequest.markRefunded(now);
+        subOrder.markRefunded();
+        recordHistory(subOrder.getId(), OrderStatus.REFUNDED, now, "return-approved:" + returnRequest.getId());
+        order.refreshStatusFromSubOrders();
+        orders.save(order);
+        return toResponse(returns.save(returnRequest));
+    }
+
+    public ReturnResponse rejectReturn(String id, ResolveReturnRequest request) {
+        ReturnRequest returnRequest = findReturn(id);
+        if (returnRequest.getStatus() == ReturnStatus.REJECTED) {
+            return toResponse(returnRequest);
+        }
+        if (returnRequest.getStatus() != ReturnStatus.PENDING) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "la solicitud no está pendiente");
+        }
+        Order order = find(returnRequest.getOrderId());
+        SubOrder subOrder = findSubOrder(order, returnRequest.getSubOrderId());
+        if (subOrder.getStatus() != OrderStatus.RETURN_REQUESTED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "la suborden no está en estado de devolución solicitada");
+        }
+        Instant now = Instant.now();
+        String note = normalizeNote(request);
+        returnRequest.markRejected(now, note);
+        subOrder.restoreDelivered();
+        recordHistory(subOrder.getId(), OrderStatus.DELIVERED, now, "return-rejected:" + returnRequest.getId());
+        order.refreshStatusFromSubOrders();
+        orders.save(order);
+        return toResponse(returns.save(returnRequest));
+    }
+
+    private ReturnRequest findReturn(String id) {
+        requireId(id, "id");
+        return returns.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "solicitud de devolución no encontrada"));
+    }
+
+    private String normalizeNote(ResolveReturnRequest request) {
+        if (request == null || request.note() == null || request.note().isBlank()) {
+            return null;
+        }
+        String note = request.note().trim();
+        if (note.length() > 500) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "note no puede superar los 500 caracteres");
+        }
+        return note;
+    }
+
+    private ReturnResponse toResponse(ReturnRequest request) {
+        return new ReturnResponse(request.getId(), request.getOrderId(), request.getSubOrderId(),
+                request.getBuyerEmail(), request.getReason(), request.getStatus().name(),
+                request.getCreatedAt(), request.getResolvedAt(), request.getResolutionNote());
     }
 
     private Order findBySubOrder(String subOrderId) {
@@ -333,7 +502,11 @@ public class OrderService {
 
     private SubOrderDetail detail(Order order, SubOrder subOrder) {
         return new SubOrderDetail(subOrder.getId(), order.getId(), order.getBuyerEmail(),
-                subOrder.getSellerId(), subOrder.getStatus().name());
+                subOrder.getSellerId(), subOrder.getStatus().name(), subOrder.getDeliveredAt());
+    }
+
+    private void recordHistory(String subOrderId, OrderStatus status, Instant at, String note) {
+        history.save(new SubOrderStatusHistory(UUID.randomUUID().toString(), subOrderId, status, at, note));
     }
 
     private OrderStatus parseSubOrderStatus(String status) {

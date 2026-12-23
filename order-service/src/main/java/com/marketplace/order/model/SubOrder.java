@@ -12,6 +12,7 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.Table;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -31,6 +32,9 @@ public class SubOrder {
 
     @Column(name = "subtotal_ars", nullable = false)
     private BigDecimal subtotalArs;
+
+    @Column(name = "delivered_at")
+    private Instant deliveredAt;
 
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "sub_order_items", joinColumns = @JoinColumn(name = "sub_order_id"))
@@ -65,7 +69,23 @@ public class SubOrder {
         this.status = OrderStatus.SHIPPED;
     }
 
-    public void markDelivered() {
+    public void markDelivered(Instant deliveredAt) {
+        this.status = OrderStatus.DELIVERED;
+        this.deliveredAt = deliveredAt;
+    }
+
+    public void markReturnRequested() {
+        this.status = OrderStatus.RETURN_REQUESTED;
+    }
+
+    public void markRefunded() {
+        this.status = OrderStatus.REFUNDED;
+    }
+
+    /**
+     * Rechazo de una devolución: vuelve a DELIVERED conservando la fecha original de entrega.
+     */
+    public void restoreDelivered() {
         this.status = OrderStatus.DELIVERED;
     }
 
@@ -83,6 +103,10 @@ public class SubOrder {
 
     public BigDecimal getSubtotalArs() {
         return subtotalArs;
+    }
+
+    public Instant getDeliveredAt() {
+        return deliveredAt;
     }
 
     public List<OrderItem> getItems() {

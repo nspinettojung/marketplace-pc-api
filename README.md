@@ -107,6 +107,7 @@ Sin `.env`, Compose falla a propósito (`${VAR:?}`). La imagen final corre con u
 - Autenticación: `Authorization: Bearer <jwt>`; el JWT incluye `roles` (`BUYER`, `SELLER`, `ADMIN`, `SUPPORT`) y conserva `role` por compatibilidad. `POST /api/v1/sellers/{id}/approve` exige `ROLE_ADMIN` y asigna `SELLER` al vendedor; `backoffice-service` acepta `ADMIN`/`SUPPORT` o clave interna.
 - Llamadas internas entre servicios: `X-Internal-Api-Key: <clave>` (incluye `POST /internal/users/{email}/role` en `identity-service`)
 - Errores uniformes en JSON, con validación de entrada y límites explícitos.
+- Devoluciones (`order-service`): `POST /api/v1/orders/{orderId}/sub-orders/{subOrderId}/returns` (comprador dueño), `GET /api/v1/orders/returns` (propias), `GET /api/v1/orders/returns/{id}` (dueño o `ADMIN`/`SUPPORT`) y `POST /api/v1/orders/returns/{id}/approve` o `/reject` (`ROLE_ADMIN`/`ROLE_SUPPORT`). Ventana configurable con `RETURNS_WINDOW_DAYS` (default 10 días desde `DELIVERED`); `OrderResponse` incluye `deliveredAt` e historial de estados por suborden.
 - Documentación interactiva por servicio: `http://localhost:<puerto>/v3/api-docs` (OpenAPI 3.1) y `http://localhost:<puerto>/swagger-ui.html`. Los endpoints `/internal/**` no aparecen en la spec pública.
 - Observabilidad por servicio: `GET /actuator/health` es público; `GET /actuator/prometheus` y el resto de `/actuator/**` requieren `X-Internal-Api-Key`. Toda respuesta lleva `X-Correlation-Id` (se propaga o se genera) y los logs del perfil `docker` son JSON ECS con ese ID.
 - Gateway: el gateway propaga el correlation ID al servicio destino y responde preflight CORS. Los orígenes permitidos se configuran con `GATEWAY_CORS_ALLOWED_ORIGINS` (default `http://localhost:3000,http://localhost:5173`); el límite por IP usa `GATEWAY_RATE_LIMIT_RPS`/`GATEWAY_RATE_LIMIT_BURST` y devuelve `429` con `Retry-After`; `GATEWAY_MAX_REQUEST_SIZE` (default `1MB`) limita el cuerpo. La cabecera `X-Gateway-Route` identifica el servicio elegido.
@@ -119,8 +120,9 @@ Sin `.env`, Compose falla a propósito (`${VAR:?}`). La imagen final corre con u
 - Fase 4.2: correlation ID, logs ECS en `docker`, actuator/Prometheus protegido y métricas de negocio (pagos, stock, facturas pendientes y reservas).
 - Fase 4.3: `api-gateway` en 8080 con ruteo a los 13 servicios, CORS configurable, rate limiting por IP, límite de request y correlación propagada; `identity-service` en 8100.
 - Fase 4.4: RBAC base (roles compartidos, `roles` + `role` en JWT, asignación interna de roles, aprobación `ROLE_ADMIN` → `SELLER` y matriz 401/403). Fase 4 completa.
-- Suite: **339 tests, 0 fallos**.
-- Próximas fases (5 a 7): devoluciones/reembolsos/conciliación/split, catálogo en SQL con moderación e imágenes, refresh tokens, login con Google, datos fiscales y administración.
+- Fase 5.1: devoluciones y arrepentimiento con `deliveredAt`, historial de estados por suborden, ventana configurable de 10 días y resolución `ADMIN`/`SUPPORT`.
+- Suite: **350 tests, 0 fallos**.
+- Próximas fases (5.2 a 7): reembolsos, retención, conciliación y split; catálogo en SQL con moderación e imágenes; refresh tokens, login con Google, datos fiscales y administración.
 
 ## Limitaciones conocidas
 
@@ -129,6 +131,7 @@ Sin `.env`, Compose falla a propósito (`${VAR:?}`). La imagen final corre con u
 - Sin Kafka/RabbitMQ, Redis, Elasticsearch ni trazas distribuidas por ahora: hay correlation ID y métricas por servicio, sin colector central.
 - La spec OpenAPI se genera en runtime sin descripciones ni ejemplos por campo; Swagger UI sigue sirviéndose desde cada servicio y el gateway no lo expone.
 - Los defaults de desarrollo de JWT y clave interna están versionados solo para local/test; el perfil `docker` los rechaza.
+- La aprobación de devoluciones en Fase 5.1 marca la suborden como `REFUNDED` a nivel de negocio sin reembolso real ni nota de crédito; la orquestación con `payment-service` llega en 5.2.
 
 ## Documentación
 

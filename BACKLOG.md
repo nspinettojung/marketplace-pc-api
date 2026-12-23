@@ -37,6 +37,7 @@ Las historias 1 a 4 son las acordadas en la conversación. Las 5 a 14 están **r
 | 4.2 | Correlation ID, logs estructurados y métricas con actuator/Micrometer | ✅ |
 | 4.3 | `api-gateway` con ruteo a los 13 servicios, CORS configurable, rate limiting por IP, límite de request y correlación | ✅ |
 | 4.4 | RBAC base: roles BUYER/SELLER/ADMIN/SUPPORT en el JWT, aprobación ADMIN → SELLER y matriz 401/403 | ✅ |
+| 5.1 | Devoluciones y arrepentimiento: historial de estados, `deliveredAt`, ventana configurable y aprobación/rechazo ADMIN/SUPPORT | ✅ |
 
 ## Deuda técnica saldada
 
@@ -57,9 +58,10 @@ Las historias 1 a 4 son las acordadas en la conversación. Las 5 a 14 están **r
 - Correlation ID en MDC y respuesta, logs ECS con perfil `docker`, health público y métricas/Prometheus internas protegidas por clave, con contadores de pagos/conflictos y gauges de facturas pendientes y reservas activas.
 - Punto de entrada único en 8080 con `api-gateway`: ruteo a los 13 servicios, timeouts HTTP, CORS por entorno, límite de tamaño, rate limiting por IP con `429`/`Retry-After` y propagación del correlation ID; `identity-service` movido a 8100.
 - RBAC base: roles `BUYER/SELLER/ADMIN/SUPPORT` compartidos, JWT con `roles` + `role` legacy, endpoint interno de asignación de roles, aprobación de vendedores con `ROLE_ADMIN` que asigna `SELLER` en identidad y matriz 401/403 en identidad, vendedores y backoffice.
+- Devoluciones (5.1): `deliveredAt` e historial de estados por suborden, `ReturnRequest` con ventana configurable `RETURNS_WINDOW_DAYS` (10 días), una solicitud abierta por suborden, transiciones `DELIVERED → RETURN_REQUESTED → REFUNDED` (o vuelta a `DELIVERED` al rechazar) y resolución restringida a `ADMIN`/`SUPPORT`.
 - Postgres + Flyway, Docker Compose y CI para reproducir el entorno.
 
-Quedan pendientes las Fases 5 a 7 del plan, sacar la búsqueda/filtros/paginación del catálogo de memoria a SQL, validar `docker compose up --build` con Docker real, y el resto de la deuda por historia anotada en `PROGRESS.md`.
+Quedan pendientes las Fases 5.2 a 5.5 y 6 a 7 del plan (reembolsos reales, retención, conciliación, split, catálogo SQL, media, cuentas y administración), sacar la búsqueda/filtros/paginación del catálogo de memoria a SQL, validar `docker compose up --build` con Docker real, y el resto de la deuda por historia anotada en `PROGRESS.md`.
 
 ## Referencias del PRD
 

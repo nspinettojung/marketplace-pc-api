@@ -11,9 +11,12 @@ import com.marketplace.order.inventory.ReservationItem;
 import com.marketplace.order.model.Order;
 import com.marketplace.order.model.OrderItem;
 import com.marketplace.order.model.OrderStatus;
+import com.marketplace.order.model.ReturnStatus;
 import com.marketplace.order.model.SubOrder;
 import com.marketplace.order.repository.CheckoutIdempotencyRepository;
 import com.marketplace.order.repository.OrderRepository;
+import com.marketplace.order.repository.ReturnRequestRepository;
+import com.marketplace.order.repository.SubOrderStatusHistoryRepository;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,6 +34,7 @@ import org.springframework.web.client.RestClient;
 import javax.crypto.SecretKey;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Date;
@@ -56,6 +60,8 @@ class OrderFlowIntegrationTest {
     @Autowired FakeInventory inventory;
     @Autowired OrderRepository orders;
     @Autowired CheckoutIdempotencyRepository idempotency;
+    @Autowired ReturnRequestRepository returns;
+    @Autowired SubOrderStatusHistoryRepository statusHistory;
 
     RestClient http;
 
@@ -156,6 +162,8 @@ class OrderFlowIntegrationTest {
         cart.reset();
         catalog.reset();
         inventory.reset();
+        returns.deleteAll();
+        statusHistory.deleteAll();
         orders.deleteAll();
         idempotency.deleteAll();
     }
@@ -733,6 +741,327 @@ class OrderFlowIntegrationTest {
         assertEquals(OrderStatus.DELIVERED, orders.findById(order.id()).orElseThrow().getStatus());
     }
 
+    @Test
+    void recordsDeliveredAtAndStatusHistoryAcrossLifecycle() {
+        OrderController.OrderResponse order = createSingleSellerOrder();
+        assertNotNull(order);
+        String subOrderId = subOrderOf(order, "seller-1").id();
+        postInternal("/api/v1/orders/{id}/payment", order.id(), internalApiKey);
+        patchSubOrderStatus(subOrderId, "PREPARING", internalApiKey);
+        patchSubOrderStatus(subOrderId, "SHIPPED", internalApiKey);
+        patchSubOrderStatus(subOrderId, "DELIVERED", internalApiKey);
+
+        OrderController.OrderResponse detail = getOrderAs(order.id(), "ana@example.com");
+        OrderController.SubOrderResponse subOrder = subOrderOf(detail, "seller-1");
+        assertNotNull(subOrder.deliveredAt());
+        assertEquals(List.of("PENDING_PAYMENT", "PAID", "PREPARING", "SHIPPED", "DELIVERED"),
+                subOrder.history().stream().map(OrderController.StatusHistoryResponse::status).toList());
+        assertEquals("checkout", subOrder.history().get(0).note());
+        assertEquals("payment-approved", subOrder.history().get(1).note());
+        assertEquals("shipping", subOrder.history().get(2).note());
+        assertNotNull(subOrder.history().get(0).changedAt());
+    }
+
+    @Test
+    void createsReturnWithinWindowAndExposesOwnership() {
+        DeliveredOrder delivered = deliverSingleSellerOrder();
+        String orderId = delivered.orderId();
+        String subOrderId = delivered.subOrderId();
+
+        RawResponse created = postCreateReturn(orderId, subOrderId, "ana@example.com", "No era lo esperado");
+
+        assertEquals(201, created.status());
+        assertTrue(created.body().contains("\"status\":\"PENDING\""));
+        assertTrue(created.body().contains("\"reason\":\"No era lo esperado\""));
+        assertTrue(created.body().contains("\"subOrderId\":\"" + subOrderId + "\""));
+        String returnId = extractId(created.body());
+        assertNotNull(returnId);
+
+        OrderController.OrderResponse detail = getOrderAs(orderId, "ana@example.com");
+        assertEquals("RETURN_REQUESTED", detail.status());
+        assertEquals("RETURN_REQUESTED", subOrderOf(detail, "seller-1").status());
+        assertEquals(List.of("PENDING_PAYMENT", "PAID", "PREPARING", "SHIPPED", "DELIVERED",
+                        "RETURN_REQUESTED"),
+                subOrderOf(detail, "seller-1").history().stream()
+                        .map(OrderController.StatusHistoryResponse::status).toList());
+
+        RawResponse mine = getReturns("ana@example.com");
+        assertEquals(200, mine.status());
+        assertTrue(mine.body().contains("\"id\":\"" + returnId + "\""));
+        assertEquals(200, getReturn(returnId, "ana@example.com").status());
+        assertEquals(403, getReturn(returnId, "beto@example.com").status());
+        assertTrue(getReturns("beto@example.com").body().equals("[]"));
+    }
+
+    @Test
+    void approvesReturnAndMarksSubOrderRefunded() {
+        DeliveredOrder delivered = deliverSingleSellerOrder();
+        String returnId = createPendingReturn(delivered.orderId(), delivered.subOrderId());
+
+        RawResponse approved = postResolveReturn(returnId, "approve", "admin@example.com", "Aprobada",
+                "ADMIN");
+
+        assertEquals(200, approved.status());
+        assertTrue(approved.body().contains("\"status\":\"REFUNDED\""));
+        assertTrue(approved.body().contains("\"resolutionNote\":\"Aprobada\""));
+        assertTrue(approved.body().contains("\"resolvedAt\":"));
+
+        OrderController.OrderResponse detail = getOrderAs(delivered.orderId(), "ana@example.com");
+        assertEquals("REFUNDED", detail.status());
+        assertEquals("REFUNDED", subOrderOf(detail, "seller-1").status());
+        assertEquals("REFUNDED", subOrderOf(detail, "seller-1").history().getLast().status());
+        assertEquals(200, postResolveReturn(returnId, "approve", "admin@example.com", null,
+                "ADMIN").status());
+    }
+
+    @Test
+    void rejectsReturnAndRestoresDeliveredAllowingANewRequest() {
+        DeliveredOrder delivered = deliverSingleSellerOrder();
+        String orderId = delivered.orderId();
+        String subOrderId = delivered.subOrderId();
+        Instant deliveredAt = orders.findById(orderId).orElseThrow().getSubOrders().get(0).getDeliveredAt();
+        String returnId = createPendingReturn(orderId, subOrderId);
+
+        RawResponse rejected = postResolveReturn(returnId, "reject", "soporte@example.com",
+                "Fuera de política", "SUPPORT");
+
+        assertEquals(200, rejected.status());
+        assertTrue(rejected.body().contains("\"status\":\"REJECTED\""));
+        assertTrue(rejected.body().contains("\"resolutionNote\":\"Fuera de política\""));
+        OrderController.OrderResponse detail = getOrderAs(orderId, "ana@example.com");
+        assertEquals("DELIVERED", detail.status());
+        assertEquals("DELIVERED", subOrderOf(detail, "seller-1").status());
+        assertEquals(deliveredAt, subOrderOf(detail, "seller-1").deliveredAt());
+        assertEquals(List.of("PENDING_PAYMENT", "PAID", "PREPARING", "SHIPPED", "DELIVERED",
+                        "RETURN_REQUESTED", "DELIVERED"),
+                subOrderOf(detail, "seller-1").history().stream()
+                .map(OrderController.StatusHistoryResponse::status).toList());
+        assertEquals(200, postResolveReturn(returnId, "reject", "soporte@example.com", null,
+                "SUPPORT").status());
+
+        RawResponse second = postCreateReturn(orderId, subOrderId, "ana@example.com", "Nuevo motivo");
+        assertEquals(201, second.status());
+        assertFalse(returnId.equals(extractId(second.body())));
+    }
+
+    @Test
+    void enforcesReturnWindowFromDeliveredAt() {
+        DeliveredOrder delivered = deliverSingleSellerOrder();
+        String orderId = delivered.orderId();
+        String subOrderId = delivered.subOrderId();
+        backdateDelivery(orderId, subOrderId, Duration.ofDays(11));
+
+        RawResponse expired = postCreateReturn(orderId, subOrderId, "ana@example.com", "Muy tarde");
+
+        assertEquals(409, expired.status());
+        assertTrue(expired.body().contains("ventana de devolución venció"));
+        assertTrue(returns.findAll().isEmpty());
+
+        backdateDelivery(orderId, subOrderId, Duration.ofDays(9));
+        assertEquals(201,
+                postCreateReturn(orderId, subOrderId, "ana@example.com", "Dentro de ventana").status());
+    }
+
+    @Test
+    void rejectsDuplicateOpenReturnForSameSubOrder() {
+        DeliveredOrder delivered = deliverSingleSellerOrder();
+        createPendingReturn(delivered.orderId(), delivered.subOrderId());
+
+        RawResponse duplicate = postCreateReturn(delivered.orderId(), delivered.subOrderId(),
+                "ana@example.com", "Otro motivo");
+
+        assertEquals(409, duplicate.status());
+        assertTrue(duplicate.body().contains("ya existe una solicitud de devolución abierta"));
+        assertEquals(1, returns.count());
+    }
+
+    @Test
+    void rejectsReturnForUndeliveredSubOrder() {
+        OrderController.OrderResponse order = createSingleSellerOrder();
+        assertNotNull(order);
+        String subOrderId = subOrderOf(order, "seller-1").id();
+        postInternal("/api/v1/orders/{id}/payment", order.id(), internalApiKey);
+        patchSubOrderStatus(subOrderId, "PREPARING", internalApiKey);
+
+        assertEquals(409, postCreateReturn(order.id(), subOrderId, "ana@example.com", "Motivo").status());
+        assertTrue(returns.findAll().isEmpty());
+    }
+
+    @Test
+    void enforcesBuyerOwnershipWhenCreatingAndReadingReturns() {
+        DeliveredOrder delivered = deliverSingleSellerOrder();
+
+        assertEquals(403, postCreateReturn(delivered.orderId(), delivered.subOrderId(),
+                "beto@example.com", "Ajena").status());
+        String orderId = delivered.orderId();
+        String subOrderId = delivered.subOrderId();
+        String returnId = createPendingReturn(orderId, subOrderId);
+
+        assertEquals(403, postResolveReturn(returnId, "approve", "ana@example.com", null, "BUYER").status());
+        assertEquals(403, postResolveReturn(returnId, "reject", "vendedor@example.com", null, "SELLER").status());
+        assertEquals(401, postResolveReturn(returnId, "approve", null, null, null).status());
+        assertEquals(404, getReturn("no-existe", "ana@example.com").status());
+        assertEquals(200, getReturn(returnId, "admin@example.com", "ADMIN").status());
+        assertEquals(ReturnStatus.PENDING, returns.findById(returnId).orElseThrow().getStatus());
+    }
+
+    @Test
+    void validatesReturnInputAndMissingResources() {
+        DeliveredOrder delivered = deliverSingleSellerOrder();
+        String orderId = delivered.orderId();
+        String subOrderId = delivered.subOrderId();
+
+        assertEquals(400, postCreateReturn(orderId, subOrderId, "ana@example.com", "   ").status());
+        assertEquals(400, postCreateReturn(orderId, subOrderId, "ana@example.com", "x".repeat(501)).status());
+        assertEquals(404, postCreateReturn("no-existe", subOrderId, "ana@example.com", "Motivo").status());
+        assertEquals(404, postCreateReturn(orderId, "no-existe", "ana@example.com", "Motivo").status());
+
+        String returnId = createPendingReturn(orderId, subOrderId);
+        assertEquals(400, postResolveReturn(returnId, "approve", "admin@example.com", "x".repeat(501),
+                "ADMIN").status());
+        assertEquals(404, postResolveReturn("no-existe", "approve", "admin@example.com", null,
+                "ADMIN").status());
+        assertEquals(200, postResolveReturn(returnId, "approve", "admin@example.com", null,
+                "ADMIN").status());
+        assertEquals(409, postResolveReturn(returnId, "reject", "admin@example.com", null,
+                "ADMIN").status());
+    }
+
+    @Test
+    void partialRefundDoesNotRegressGlobalOrderStatus() {
+        cart.set(new CartSnapshot("cart-1", List.of(
+                item("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 1),
+                item("offer-2", "ram-1", "RAM 16GB", "seller-2", "50000", 1)),
+                new BigDecimal("150000")));
+        catalog.put(offer("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 5, true));
+        catalog.put(offer("offer-2", "ram-1", "RAM 16GB", "seller-2", "50000", 5, true));
+        OrderController.OrderResponse created = postOrder("ana@example.com").getBody();
+        assertNotNull(created);
+        String first = subOrderOf(created, "seller-1").id();
+        String second = subOrderOf(created, "seller-2").id();
+        postInternal("/api/v1/orders/{id}/payment", created.id(), internalApiKey);
+        for (String subOrderId : List.of(first, second)) {
+            patchSubOrderStatus(subOrderId, "PREPARING", internalApiKey);
+            patchSubOrderStatus(subOrderId, "SHIPPED", internalApiKey);
+            patchSubOrderStatus(subOrderId, "DELIVERED", internalApiKey);
+        }
+
+        String returnId = createPendingReturn(created.id(), first);
+        assertEquals(200, postResolveReturn(returnId, "approve", "admin@example.com", null,
+                "ADMIN").status());
+
+        OrderController.OrderResponse detail = getOrderAs(created.id(), "ana@example.com");
+        assertEquals("DELIVERED", detail.status());
+        assertEquals("REFUNDED", subOrderOf(detail, "seller-1").status());
+        assertEquals("DELIVERED", subOrderOf(detail, "seller-2").status());
+        assertTrue(getVerifiedPurchase("ana@example.com", "cpu-1", internalApiKey).body()
+                .contains("\"verified\":false"));
+        assertTrue(getVerifiedPurchase("ana@example.com", "ram-1", internalApiKey).body()
+                .contains("\"verified\":true"));
+    }
+
+    @Test
+    void acceptsLegacyRoleClaimForReturnResolution() {
+        DeliveredOrder delivered = deliverSingleSellerOrder();
+        String returnId = createPendingReturn(delivered.orderId(), delivered.subOrderId());
+
+        assertEquals(200, postResolveReturn(returnId, "approve", "admin@example.com", null,
+                "LEGACY_ADMIN").status());
+    }
+
+    record DeliveredOrder(String orderId, String subOrderId) {
+    }
+
+    private DeliveredOrder deliverSingleSellerOrder() {
+        OrderController.OrderResponse order = createSingleSellerOrder();
+        assertNotNull(order);
+        String subOrderId = subOrderOf(order, "seller-1").id();
+        postInternal("/api/v1/orders/{id}/payment", order.id(), internalApiKey);
+        patchSubOrderStatus(subOrderId, "PREPARING", internalApiKey);
+        patchSubOrderStatus(subOrderId, "SHIPPED", internalApiKey);
+        patchSubOrderStatus(subOrderId, "DELIVERED", internalApiKey);
+        return new DeliveredOrder(order.id(), subOrderId);
+    }
+
+    private void backdateDelivery(String orderId, String subOrderId, Duration age) {
+        Order order = orders.findById(orderId).orElseThrow();
+        order.getSubOrders().stream()
+                .filter(subOrder -> subOrder.getId().equals(subOrderId))
+                .findFirst().orElseThrow()
+                .markDelivered(Instant.now().minus(age));
+        orders.save(order);
+    }
+
+    private String createPendingReturn(String orderId, String subOrderId) {
+        RawResponse response = postCreateReturn(orderId, subOrderId, "ana@example.com", "Producto dañado");
+        assertEquals(201, response.status(), response.body());
+        String id = extractId(response.body());
+        assertNotNull(id);
+        return id;
+    }
+
+    private String extractId(String body) {
+        var matcher = java.util.regex.Pattern.compile("\"id\":\"([^\"]+)\"").matcher(body);
+        return matcher.find() ? matcher.group(1) : null;
+    }
+
+    private OrderController.OrderResponse getOrderAs(String orderId, String email) {
+        ResponseEntity<OrderController.OrderResponse> response = http.get()
+                .uri("/api/v1/orders/{id}", orderId)
+                .header("Authorization", "Bearer " + token(email))
+                .retrieve().toEntity(OrderController.OrderResponse.class);
+        assertEquals(200, response.getStatusCode().value());
+        return response.getBody();
+    }
+
+    private RawResponse postCreateReturn(String orderId, String subOrderId, String email, String reason) {
+        var spec = http.post()
+                .uri("/api/v1/orders/{orderId}/sub-orders/{subOrderId}/returns", orderId, subOrderId)
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .body("{\"reason\":\"" + reason + "\"}");
+        if (email != null) {
+            spec = spec.header("Authorization", "Bearer " + token(email));
+        }
+        return spec.exchange((request, response) -> new RawResponse(response.getStatusCode().value(),
+                new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)));
+    }
+
+    private RawResponse getReturns(String email) {
+        return http.get()
+                .uri("/api/v1/orders/returns")
+                .header("Authorization", "Bearer " + token(email))
+                .exchange((request, response) -> new RawResponse(response.getStatusCode().value(),
+                        new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)));
+    }
+
+    private RawResponse getReturn(String id, String email) {
+        return getReturn(id, email, "BUYER");
+    }
+
+    private RawResponse getReturn(String id, String email, String role) {
+        return http.get()
+                .uri("/api/v1/orders/returns/{id}", id)
+                .header("Authorization", "Bearer " + token(email, role))
+                .exchange((request, response) -> new RawResponse(response.getStatusCode().value(),
+                        new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)));
+    }
+
+    private RawResponse postResolveReturn(String id, String action, String email, String note,
+                                          String role) {
+        var spec = http.post()
+                .uri("/api/v1/orders/returns/{id}/" + action, id)
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .body(note == null ? "{}" : "{\"note\":\"" + note + "\"}");
+        if (email != null) {
+            String bearer = "LEGACY_ADMIN".equals(role)
+                    ? tokenWithLegacyRole(email, "ADMIN")
+                    : token(email, role);
+            spec = spec.header("Authorization", "Bearer " + bearer);
+        }
+        return spec.exchange((request, response) -> new RawResponse(response.getStatusCode().value(),
+                new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)));
+    }
+
     private RawResponse patchSubOrderStatus(String subOrderId, String status, String apiKey) {
         var spec = http.patch()
                 .uri("/api/v1/orders/sub-orders/{id}/status", subOrderId)
@@ -873,12 +1202,27 @@ class OrderFlowIntegrationTest {
     }
 
     private String token(String email) {
+        return token(email, "BUYER");
+    }
+
+    private String token(String email, String role) {
+        return buildToken(email, role, List.of(role));
+    }
+
+    private String tokenWithLegacyRole(String email, String role) {
+        return buildToken(email, role, null);
+    }
+
+    private String buildToken(String email, String role, List<String> roles) {
         SecretKey key = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
         Instant now = Instant.now();
-        return Jwts.builder()
+        var builder = Jwts.builder()
                 .subject(email)
-                .claim("role", "BUYER")
-                .issuedAt(Date.from(now))
+                .claim("role", role);
+        if (roles != null) {
+            builder.claim("roles", roles);
+        }
+        return builder.issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusSeconds(3600)))
                 .signWith(key)
                 .compact();
