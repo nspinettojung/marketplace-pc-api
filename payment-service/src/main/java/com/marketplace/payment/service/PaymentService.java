@@ -1,5 +1,6 @@
 package com.marketplace.payment.service;
 
+import com.marketplace.security.InternalApiKeys;
 import com.marketplace.payment.gateway.MercadoPagoGateway;
 import com.marketplace.payment.model.Payment;
 import com.marketplace.payment.model.PaymentMethod;
@@ -33,12 +34,14 @@ public class PaymentService {
     private final String transferCbu;
     private final String transferHolder;
     private final long transferExpiryHours;
+    private final String internalApiKey;
 
     public PaymentService(PaymentRepository payments, OrderClient orders, MercadoPagoGateway mercadoPago,
                           @Value("${payment.transfer.alias}") String transferAlias,
                           @Value("${payment.transfer.cbu}") String transferCbu,
                           @Value("${payment.transfer.holder}") String transferHolder,
-                          @Value("${payment.transfer.expiry-hours}") long transferExpiryHours) {
+                          @Value("${payment.transfer.expiry-hours}") long transferExpiryHours,
+                          @Value("${internal.api-key}") String internalApiKey) {
         this.payments = payments;
         this.orders = orders;
         this.mercadoPago = mercadoPago;
@@ -46,6 +49,7 @@ public class PaymentService {
         this.transferCbu = transferCbu;
         this.transferHolder = transferHolder;
         this.transferExpiryHours = transferExpiryHours;
+        this.internalApiKey = internalApiKey;
     }
 
     @Transactional
@@ -93,6 +97,17 @@ public class PaymentService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "el pago pertenece a otro comprador");
         }
         return payment;
+    }
+
+    @Transactional(readOnly = true)
+    public Payment internalByOrder(String orderId, String apiKey) {
+        if (!InternalApiKeys.matches(apiKey, internalApiKey)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "clave interna inválida");
+        }
+        requireId(orderId, "orderId");
+        return payments.findFirstByOrderIdAndStatus(orderId, PaymentStatus.APPROVED)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "pago aprobado no encontrado para la orden"));
     }
 
     private PaymentMethod method(String rawMethod) {

@@ -65,6 +65,13 @@ public class PaymentController {
         return toResponse(payments.get(authentication.getName(), id));
     }
 
+    @GetMapping("/internal/by-order/{orderId}")
+    public PaymentResponse internalByOrder(
+            @PathVariable("orderId") String orderId,
+            @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey) {
+        return toResponse(payments.internalByOrder(orderId, apiKey));
+    }
+
     @PostMapping("/webhooks/mercadopago")
     public WebhookResponse webhook(
             @RequestHeader(name = "x-signature", required = false) String signature,

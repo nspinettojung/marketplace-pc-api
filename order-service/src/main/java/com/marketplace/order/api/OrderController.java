@@ -123,6 +123,12 @@ public class OrderController {
         return orders.report(from, to, apiKey).stream().map(this::toResponse).toList();
     }
 
+    @PostMapping("/internal/returns/refunds/retry")
+    public void retryPendingRefunds(
+            @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey) {
+        orders.retryPendingRefunds(apiKey);
+    }
+
     @PostMapping("/{orderId}/sub-orders/{subOrderId}/returns")
     public ResponseEntity<OrderService.ReturnResponse> createReturn(
             Authentication authentication,
@@ -150,9 +156,10 @@ public class OrderController {
 
     @PostMapping("/returns/{id}/approve")
     public OrderService.ReturnResponse approveReturn(
+            Authentication authentication,
             @PathVariable("id") String id,
             @RequestBody(required = false) OrderService.ResolveReturnRequest request) {
-        return orders.approveReturn(id, request);
+        return orders.approveReturn(id, request, authentication.getName());
     }
 
     @PostMapping("/returns/{id}/reject")

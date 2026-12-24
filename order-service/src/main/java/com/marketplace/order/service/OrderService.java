@@ -8,6 +8,8 @@ import com.marketplace.order.catalog.OfferSnapshot;
 import com.marketplace.order.inventory.InventoryClient;
 import com.marketplace.order.inventory.ReservationConflictException;
 import com.marketplace.order.inventory.ReservationItem;
+import com.marketplace.order.payment.PaymentClient;
+import com.marketplace.order.payment.PaymentClientException;
 import com.marketplace.order.model.CheckoutIdempotency;
 import com.marketplace.order.model.Order;
 import com.marketplace.order.model.OrderItem;
@@ -20,13 +22,17 @@ import com.marketplace.order.repository.CheckoutIdempotencyRepository;
 import com.marketplace.order.repository.OrderRepository;
 import com.marketplace.order.repository.ReturnRequestRepository;
 import com.marketplace.order.repository.SubOrderStatusHistoryRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
@@ -41,6 +47,7 @@ import java.util.regex.Pattern;
 @Service
 public class OrderService {
 
+    private static final Logger log = LoggerFactory.getLogger(OrderService.class);
     private static final int MAX_ID_LENGTH = 128;
     private static final Pattern ID_PATTERN = Pattern.compile("[A-Za-z0-9._:-]+");
     private static final int MAX_EMAIL_LENGTH = 254;
@@ -52,12 +59,14 @@ public class OrderService {
     private final CartClient cart;
     private final CatalogClient catalog;
     private final InventoryClient inventory;
+    private final PaymentClient payments;
     private final String internalApiKey;
     private final Duration returnWindow;
 
     public OrderService(OrderRepository orders, CheckoutIdempotencyRepository idempotency,
                         ReturnRequestRepository returns, SubOrderStatusHistoryRepository history,
                         CartClient cart, CatalogClient catalog, InventoryClient inventory,
+                        PaymentClient payments,
                         @Value("${internal.api-key}") String internalApiKey,
                         @Value("${returns.window-days:10}") int returnWindowDays) {
         this.orders = orders;
@@ -67,6 +76,7 @@ public class OrderService {
         this.cart = cart;
         this.catalog = catalog;
         this.inventory = inventory;
+        this.payments = payments;
         this.internalApiKey = internalApiKey;
         this.returnWindow = Duration.ofDays(returnWindowDays);
     }
@@ -303,7 +313,8 @@ public class OrderService {
 
     public record ReturnResponse(String id, String orderId, String subOrderId, String buyerEmail,
                                  String reason, String status, Instant createdAt,
-                                 Instant resolvedAt, String resolutionNote) {
+                                 Instant resolvedAt, String resolutionNote, String refundId,
+                                 BigDecimal refundAmountArs, String refundLastError) {
     }
 
     public record CreateReturnRequest(String reason) {
@@ -406,10 +417,22 @@ public class OrderService {
         return toResponse(returnRequest);
     }
 
+    /**
+     * Aprueba la devolución y deja la orden en REFUND_PENDING. El reembolso se
+     * confirma recién cuando payment-service informa que fue efectivizado; ante
+     * un fallo del proveedor o de payment-service queda pendiente de reintento.
+     */
     public ReturnResponse approveReturn(String id, ResolveReturnRequest request) {
+        return approveReturn(id, request, "order-service");
+    }
+
+    public ReturnResponse approveReturn(String id, ResolveReturnRequest request, String actor) {
         ReturnRequest returnRequest = findReturn(id);
-        if (returnRequest.getStatus() == ReturnStatus.APPROVED
-                || returnRequest.getStatus() == ReturnStatus.REFUNDED) {
+        if (returnRequest.getStatus() == ReturnStatus.REFUNDED) {
+            return toResponse(returnRequest);
+        }
+        if (returnRequest.getStatus() == ReturnStatus.REFUND_PENDING) {
+            advanceRefund(returnRequest);
             return toResponse(returnRequest);
         }
         if (returnRequest.getStatus() != ReturnStatus.PENDING) {
@@ -424,15 +447,93 @@ public class OrderService {
         }
         Instant now = Instant.now();
         String note = normalizeNote(request);
-        // Fase 5.1: aprobación marca la devolución como reembolsada a nivel de negocio.
-        // Fase 5.2 reemplazará esto por orquestación real de reembolso.
-        returnRequest.markApproved(now, note);
-        returnRequest.markRefunded(now);
-        subOrder.markRefunded();
-        recordHistory(subOrder.getId(), OrderStatus.REFUNDED, now, "return-approved:" + returnRequest.getId());
+        String requestedBy = actor == null || actor.isBlank() ? "order-service" : actor;
+        returnRequest.markRefundPending(now, note, subOrder.getSubtotalArs(), requestedBy);
+        subOrder.markRefundPending();
+        recordHistory(subOrder.getId(), OrderStatus.REFUND_PENDING, now,
+                "return-approved:" + returnRequest.getId());
         order.refreshStatusFromSubOrders();
         orders.save(order);
-        return toResponse(returns.save(returnRequest));
+        returns.save(returnRequest);
+        advanceRefund(returnRequest);
+        return toResponse(returnRequest);
+    }
+
+    /**
+     * Reintenta los reembolsos pendientes. Expuesto internamente y ejecutado por
+     * el scheduler; usa la misma clave de idempotencia en payment-service.
+     */
+    public void retryPendingRefunds(String apiKey) {
+        requireInternalKey(apiKey);
+        for (ReturnRequest pending : returns.findByStatus(ReturnStatus.REFUND_PENDING)) {
+            try {
+                advanceRefund(pending);
+            } catch (RuntimeException exception) {
+                log.warn("reintento de reembolso de la devolución {} falló: {}",
+                        pending.getId(), exception.getMessage());
+            }
+        }
+    }
+
+    private void advanceRefund(ReturnRequest returnRequest) {
+        Order order;
+        try {
+            order = find(returnRequest.getOrderId());
+        } catch (RuntimeException exception) {
+            recordRefundFailure(returnRequest, message(exception));
+            return;
+        }
+        try {
+            PaymentClient.RefundSnapshot snapshot;
+            if (returnRequest.getRefundId() == null) {
+                PaymentClient.PaymentSnapshot payment = payments.byOrder(order.getId());
+                if (!"APPROVED".equals(payment.status())) {
+                    recordRefundFailure(returnRequest, "el pago de la orden no está aprobado");
+                    return;
+                }
+                snapshot = payments.createRefund(new PaymentClient.CreateRefundRequest(
+                        payment.id(), returnRequest.getId(), returnRequest.getId(),
+                        returnRequest.getRefundRequestedBy(), returnRequest.getRefundAmountArs(),
+                        returnRequest.getReason()));
+                returnRequest.setRefundId(snapshot.id());
+            } else {
+                snapshot = payments.retryRefund(returnRequest.getRefundId());
+            }
+            if ("REFUNDED".equals(snapshot.status())) {
+                confirmRefunded(returnRequest, order, snapshot.id());
+            } else {
+                recordRefundFailure(returnRequest, snapshot.lastError() == null
+                        ? "reembolso pendiente de confirmación" : snapshot.lastError());
+            }
+        } catch (PaymentClientException | RestClientException exception) {
+            recordRefundFailure(returnRequest, message(exception));
+        }
+    }
+
+    private void confirmRefunded(ReturnRequest returnRequest, Order order, String refundId) {
+        Instant now = Instant.now();
+        if (returnRequest.getRefundId() == null) {
+            returnRequest.setRefundId(refundId);
+        }
+        returnRequest.markRefunded(now);
+        SubOrder subOrder = findSubOrder(order, returnRequest.getSubOrderId());
+        subOrder.markRefunded();
+        recordHistory(subOrder.getId(), OrderStatus.REFUNDED, now,
+                "refund-confirmed:" + returnRequest.getId());
+        order.refreshStatusFromSubOrders();
+        orders.save(order);
+        returns.save(returnRequest);
+    }
+
+    private void recordRefundFailure(ReturnRequest returnRequest, String error) {
+        returnRequest.setRefundLastError(error);
+        returns.save(returnRequest);
+        log.warn("devolución {} con reembolso pendiente: {}", returnRequest.getId(), error);
+    }
+
+    private String message(RuntimeException exception) {
+        String message = exception.getMessage();
+        return message == null ? exception.getClass().getSimpleName() : message;
     }
 
     public ReturnResponse rejectReturn(String id, ResolveReturnRequest request) {
@@ -482,7 +583,8 @@ public class OrderService {
     private ReturnResponse toResponse(ReturnRequest request) {
         return new ReturnResponse(request.getId(), request.getOrderId(), request.getSubOrderId(),
                 request.getBuyerEmail(), request.getReason(), request.getStatus().name(),
-                request.getCreatedAt(), request.getResolvedAt(), request.getResolutionNote());
+                request.getCreatedAt(), request.getResolvedAt(), request.getResolutionNote(),
+                request.getRefundId(), request.getRefundAmountArs(), request.getRefundLastError());
     }
 
     private Order findBySubOrder(String subOrderId) {

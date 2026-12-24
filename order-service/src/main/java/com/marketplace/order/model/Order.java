@@ -75,13 +75,16 @@ public class Order {
     public void refreshStatusFromSubOrders() {
         if (status != OrderStatus.PAID && status != OrderStatus.PREPARING
                 && status != OrderStatus.SHIPPED && status != OrderStatus.DELIVERED
-                && status != OrderStatus.RETURN_REQUESTED && status != OrderStatus.REFUNDED) {
+                && status != OrderStatus.RETURN_REQUESTED
+                && status != OrderStatus.REFUND_PENDING && status != OrderStatus.REFUNDED) {
             return;
         }
         boolean allRefunded = subOrders.stream()
                 .allMatch(subOrder -> subOrder.getStatus() == OrderStatus.REFUNDED);
         boolean anyReturnRequested = subOrders.stream()
                 .anyMatch(subOrder -> subOrder.getStatus() == OrderStatus.RETURN_REQUESTED);
+        boolean anyRefundPending = subOrders.stream()
+                .anyMatch(subOrder -> subOrder.getStatus() == OrderStatus.REFUND_PENDING);
         if (allRefunded) {
             status = OrderStatus.REFUNDED;
             return;
@@ -90,10 +93,15 @@ public class Order {
             status = OrderStatus.RETURN_REQUESTED;
             return;
         }
+        if (anyRefundPending) {
+            status = OrderStatus.REFUND_PENDING;
+            return;
+        }
         // Las subórdenes reembolsadas no hacen retroceder el estado global de la
         // orden: se excluyen del cálculo mientras quede alguna suborden activa.
         List<SubOrder> active = subOrders.stream()
-                .filter(subOrder -> subOrder.getStatus() != OrderStatus.REFUNDED)
+                .filter(subOrder -> subOrder.getStatus() != OrderStatus.REFUNDED
+                        && subOrder.getStatus() != OrderStatus.REFUND_PENDING)
                 .toList();
         if (active.isEmpty()) {
             return;

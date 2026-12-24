@@ -78,6 +78,10 @@ public class SubOrder {
         this.status = OrderStatus.RETURN_REQUESTED;
     }
 
+    public void markRefundPending() {
+        this.status = OrderStatus.REFUND_PENDING;
+    }
+
     public void markRefunded() {
         this.status = OrderStatus.REFUNDED;
     }

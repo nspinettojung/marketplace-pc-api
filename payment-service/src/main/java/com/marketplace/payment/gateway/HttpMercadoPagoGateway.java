@@ -53,4 +53,22 @@ public class HttpMercadoPagoGateway implements MercadoPagoGateway {
                 : String.valueOf(response.get("init_point"));
         return new Preference(String.valueOf(response.get("id")), initPoint);
     }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public RefundResult createRefund(String refundId, String paymentReference, BigDecimal amountArs,
+                                     String reason) {
+        Map<String, Object> body = Map.of(
+                "amount", amountArs,
+                "reason", reason);
+        Map<String, Object> response = http.post()
+                .uri("/v1/payments/{id}/refunds", paymentReference)
+                .body(body)
+                .retrieve()
+                .body(Map.class);
+        if (response == null || response.get("id") == null) {
+            throw new IllegalStateException("Mercado Pago no devolvió el reembolso");
+        }
+        return new RefundResult(String.valueOf(response.get("id")));
+    }
 }

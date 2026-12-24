@@ -7,6 +7,7 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 
 @Entity
@@ -41,6 +42,18 @@ public class ReturnRequest {
     @Column(name = "resolution_note", length = 500)
     private String resolutionNote;
 
+    @Column(name = "refund_id")
+    private String refundId;
+
+    @Column(name = "refund_amount_ars", precision = 19, scale = 2)
+    private BigDecimal refundAmountArs;
+
+    @Column(name = "refund_requested_by")
+    private String refundRequestedBy;
+
+    @Column(name = "refund_last_error", length = 500)
+    private String refundLastError;
+
     protected ReturnRequest() {
     }
 
@@ -70,6 +83,25 @@ public class ReturnRequest {
     public void markRefunded(Instant resolvedAt) {
         this.status = ReturnStatus.REFUNDED;
         this.resolvedAt = resolvedAt;
+        this.refundLastError = null;
+    }
+
+    public void markRefundPending(Instant approvedAt, String note, BigDecimal amountArs,
+                                  String requestedBy) {
+        this.status = ReturnStatus.REFUND_PENDING;
+        this.resolvedAt = null;
+        this.resolutionNote = note;
+        this.refundAmountArs = amountArs;
+        this.refundRequestedBy = requestedBy;
+    }
+
+    public void setRefundId(String refundId) {
+        this.refundId = refundId;
+    }
+
+    public void setRefundLastError(String error) {
+        this.refundLastError = error == null ? null
+                : (error.length() > 500 ? error.substring(0, 500) : error);
     }
 
     public String getId() {
@@ -106,5 +138,21 @@ public class ReturnRequest {
 
     public String getResolutionNote() {
         return resolutionNote;
+    }
+
+    public String getRefundId() {
+        return refundId;
+    }
+
+    public BigDecimal getRefundAmountArs() {
+        return refundAmountArs;
+    }
+
+    public String getRefundRequestedBy() {
+        return refundRequestedBy;
+    }
+
+    public String getRefundLastError() {
+        return refundLastError;
     }
 }

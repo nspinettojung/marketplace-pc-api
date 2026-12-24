@@ -13,4 +13,6 @@ public interface PaymentRepository extends JpaRepository<Payment, String> {
 
     Optional<Payment> findFirstByOrderIdAndMethodAndStatus(String orderId, PaymentMethod method,
                                                           PaymentStatus status);
+
+    Optional<Payment> findFirstByOrderIdAndStatus(String orderId, PaymentStatus status);
 }

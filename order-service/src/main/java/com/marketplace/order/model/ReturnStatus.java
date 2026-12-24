@@ -4,5 +4,6 @@ public enum ReturnStatus {
     PENDING,
     APPROVED,
     REJECTED,
+    REFUND_PENDING,
     REFUNDED
 }

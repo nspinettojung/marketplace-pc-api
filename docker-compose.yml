@@ -102,6 +102,7 @@ services:
       CART_URL: http://cart-service:8082
       CATALOG_URL: http://catalog-service:8081
       INVENTORY_URL: http://inventory-service:8085
+      PAYMENT_URL: http://payment-service:8084
     ports: ["8083:8083"]
     depends_on: { postgres: { condition: service_healthy } }
 

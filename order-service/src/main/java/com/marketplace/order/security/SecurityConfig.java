@@ -30,6 +30,7 @@ public class SecurityConfig {
                         // Endpoints internos que usan shipping-service y review-service; se
                         // protegen con clave interna.
                         .requestMatchers(HttpMethod.GET, "/api/v1/orders/internal/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/orders/internal/returns/refunds/retry").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/orders/sub-orders/*").permitAll()
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/orders/sub-orders/*/status").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/orders/returns/*/approve").hasAnyRole("ADMIN", "SUPPORT")

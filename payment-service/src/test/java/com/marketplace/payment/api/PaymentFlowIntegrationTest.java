@@ -7,7 +7,9 @@ import com.marketplace.payment.invoicing.InvoiceIssuanceService;
 import com.marketplace.payment.model.PaymentStatus;
 import com.marketplace.payment.order.OrderClient;
 import com.marketplace.payment.order.OrderSnapshot;
+import com.marketplace.payment.service.RefundService;
 import com.marketplace.payment.repository.PaymentRepository;
+import com.marketplace.payment.repository.RefundRepository;
 import com.marketplace.payment.repository.PendingInvoiceIssuanceRepository;
 import com.marketplace.payment.repository.WebhookEventRepository;
 import io.micrometer.core.instrument.Counter;
@@ -51,12 +53,14 @@ class PaymentFlowIntegrationTest {
 
     @Value("${jwt.secret}") String jwtSecret;
     @Value("${mercadopago.webhook-secret}") String webhookSecret;
+    @Value("${internal.api-key}") String internalKey;
 
     @Autowired FakeOrder orders;
     @Autowired FakeGateway gateway;
     @Autowired FakeInventory inventory;
     @Autowired FakeInvoicing invoicing;
     @Autowired PaymentRepository payments;
+    @Autowired RefundRepository refundsRepo;
     @Autowired PendingInvoiceIssuanceRepository pendingIssuances;
     @Autowired InvoiceIssuanceService issuance;
     @Autowired WebhookEventRepository events;
@@ -174,6 +178,8 @@ class PaymentFlowIntegrationTest {
     static class FakeGateway implements MercadoPagoGateway {
 
         private final List<String> paymentIds = new ArrayList<>();
+        private final List<String> refundIds = new ArrayList<>();
+        private RuntimeException refundFailure;
 
         @Override
         public Preference createPreference(String paymentId, BigDecimal amountArs, String description) {
@@ -182,8 +188,24 @@ class PaymentFlowIntegrationTest {
                     "https://sandbox.example.com/checkout?pref=" + paymentId);
         }
 
+        @Override
+        public RefundResult createRefund(String refundId, String paymentReference, BigDecimal amountArs,
+                                         String reason) {
+            if (refundFailure != null) {
+                throw refundFailure;
+            }
+            refundIds.add(refundId);
+            return new RefundResult("reemb-" + refundId);
+        }
+
+        void failRefundsWith(RuntimeException failure) {
+            this.refundFailure = failure;
+        }
+
         void reset() {
             paymentIds.clear();
+            refundIds.clear();
+            refundFailure = null;
         }
     }
 
@@ -195,6 +217,7 @@ class PaymentFlowIntegrationTest {
         inventory.reset();
         invoicing.reset();
         pendingIssuances.deleteAll();
+        refundsRepo.deleteAll();
         payments.deleteAll();
         events.deleteAll();
     }
@@ -642,6 +665,211 @@ class PaymentFlowIntegrationTest {
         assertEquals(1, invoicing.calls.size());
     }
 
+    @Test
+    void refundsApprovedPaymentPartiallyAndFullyWithIdempotency() {
+        PaymentController.PaymentResponse payment = createTransfer("order-refund-1", "ana@example.com");
+        approve(payment.id(), "evt-refund-1");
+        double refundedBefore = counterValue("marketplace.payments.refunded.total");
+
+        var first = postRefund(new RefundService.CreateRefundRequest(payment.id(), "return-1",
+                "key-1", "soporte@example.com", new BigDecimal("50000"), "Producto defectuoso"));
+        assertEquals(201, first.status(), first.body());
+        var firstBody = read(first, RefundService.RefundResponse.class);
+        assertEquals("REFUNDED", firstBody.status());
+        assertEquals("TRANSFER", firstBody.method());
+        assertEquals("return-1", firstBody.returnId());
+        assertNotNull(firstBody.resolvedAt());
+
+        var replay = postRefund(new RefundService.CreateRefundRequest(payment.id(), "return-1",
+                "key-1", "soporte@example.com", new BigDecimal("50000"), "Producto defectuoso"));
+        assertEquals(201, replay.status());
+        assertEquals(firstBody.id(), read(replay, RefundService.RefundResponse.class).id());
+
+        var conflictingKey = postRefund(new RefundService.CreateRefundRequest(payment.id(), "return-1",
+                "key-1", "soporte@example.com", new BigDecimal("60000"), "Otro motivo"));
+        assertEquals(409, conflictingKey.status());
+
+        var second = postRefund(new RefundService.CreateRefundRequest(payment.id(), "return-2",
+                "key-2", "admin@example.com", new BigDecimal("150000"), "Arrepentimiento"));
+        assertEquals(201, second.status());
+        assertEquals("REFUNDED", read(second, RefundService.RefundResponse.class).status());
+
+        var excess = postRefund(new RefundService.CreateRefundRequest(payment.id(), "return-3",
+                "key-3", "admin@example.com", new BigDecimal("1"), "Exceso"));
+        assertEquals(409, excess.status());
+
+        var byPayment = getRaw("GET", "/api/v1/payments/internal/refunds/payment/" + payment.id(),
+                internalKey);
+        assertEquals(200, byPayment.status());
+        var list = read(byPayment, RefundService.RefundListResponse.class);
+        assertEquals(2, list.items().size());
+        assertEquals(0, list.refundedArs().compareTo(new BigDecimal("200000")));
+        assertEquals(0, list.remainingArs().compareTo(BigDecimal.ZERO));
+        assertEquals(2, counterValue("marketplace.payments.refunded.total") - refundedBefore, 0.001);
+
+        var internalOrder = getRaw("GET", "/api/v1/payments/internal/by-order/order-refund-1",
+                internalKey);
+        assertEquals(200, internalOrder.status());
+        assertEquals(payment.id(), read(internalOrder, PaymentController.PaymentResponse.class).id());
+    }
+
+    @Test
+    void handlesProviderFailureAndRetriesUntilRefunded() {
+        PaymentController.PaymentResponse payment = createPayment("order-refund-2",
+                "ana@example.com", "MERCADO_PAGO");
+        approve(payment.id(), "evt-refund-2");
+        double refundedBefore = counterValue("marketplace.payments.refunded.total");
+        gateway.failRefundsWith(new RestClientException("proveedor caído"));
+
+        var created = postRefund(new RefundService.CreateRefundRequest(payment.id(), "return-10",
+                "key-10", "soporte@example.com", new BigDecimal("200000"), "No era lo esperado"));
+        assertEquals(201, created.status());
+        var failed = read(created, RefundService.RefundResponse.class);
+        assertEquals("FAILED", failed.status());
+        assertTrue(failed.lastError().contains("proveedor caído"));
+
+        gateway.failRefundsWith(null);
+        var retried = postRawWithKey("POST",
+                "/api/v1/payments/internal/refunds/" + failed.id() + "/retry", internalKey);
+        assertEquals(200, retried.status());
+        var refunded = read(retried, RefundService.RefundResponse.class);
+        assertEquals("REFUNDED", refunded.status());
+        assertEquals("reemb-" + failed.id(), refunded.providerReference());
+        assertEquals(List.of(failed.id()), gateway.refundIds);
+        assertEquals(1, counterValue("marketplace.payments.refunded.total") - refundedBefore, 0.001);
+
+        var again = postRawWithKey("POST",
+                "/api/v1/payments/internal/refunds/" + failed.id() + "/retry", internalKey);
+        assertEquals(200, again.status());
+        assertEquals("REFUNDED", read(again, RefundService.RefundResponse.class).status());
+        assertEquals(1, counterValue("marketplace.payments.refunded.total") - refundedBefore, 0.001);
+    }
+
+    @Test
+    void retriesAllPendingRefundsThroughInternalEndpoint() {
+        PaymentController.PaymentResponse payment = createPayment("order-refund-3",
+                "ana@example.com", "MERCADO_PAGO");
+        approve(payment.id(), "evt-refund-3");
+        gateway.failRefundsWith(new RestClientException("sin conexión"));
+
+        var first = read(postRefund(new RefundService.CreateRefundRequest(payment.id(), "return-20",
+                "key-20", "admin@example.com", new BigDecimal("100000"), "Motivo 1")),
+                RefundService.RefundResponse.class);
+        var second = read(postRefund(new RefundService.CreateRefundRequest(payment.id(), "return-21",
+                "key-21", "admin@example.com", new BigDecimal("100000"), "Motivo 2")),
+                RefundService.RefundResponse.class);
+        assertEquals("FAILED", first.status());
+        assertEquals("FAILED", second.status());
+
+        assertEquals(401, postRawWithKey("POST", "/api/v1/payments/internal/refunds/retry", null)
+                .status());
+        gateway.failRefundsWith(null);
+        assertEquals(200, postRawWithKey("POST",
+                "/api/v1/payments/internal/refunds/retry", internalKey).status());
+        assertEquals("REFUNDED", read(getRaw("GET",
+                "/api/v1/payments/internal/refunds/" + first.id(), internalKey),
+                RefundService.RefundResponse.class).status());
+        assertEquals("REFUNDED", read(getRaw("GET",
+                "/api/v1/payments/internal/refunds/" + second.id(), internalKey),
+                RefundService.RefundResponse.class).status());
+    }
+
+    @Test
+    void validatesRefundInputsPermissionsAndPaymentState() {
+        PaymentController.PaymentResponse pending = createTransfer("order-refund-4", "ana@example.com");
+        var valid = new RefundService.CreateRefundRequest(pending.id(), "return-30", "key-30",
+                "soporte@example.com", new BigDecimal("10000"), "Motivo");
+
+        assertEquals(401, internal("POST", "/api/v1/payments/internal/refunds", null, valid)
+                .status());
+        assertEquals(401, internal("POST", "/api/v1/payments/internal/refunds", "clave-mala", valid)
+                .status());
+        assertEquals(401, getRaw("GET", "/api/v1/payments/internal/refunds/whatever", null).status());
+        assertEquals(401, getRaw("GET", "/api/v1/payments/internal/by-order/order-refund-4", null)
+                .status());
+
+        var body = postRefund(valid);
+        assertEquals(409, body.status());
+        assertTrue(body.body().contains("solo se pueden reembolsar pagos aprobados"));
+
+        assertEquals(404, postRefund(new RefundService.CreateRefundRequest("no-existe", "return-31",
+                "key-31", "soporte@example.com", new BigDecimal("10000"), "Motivo")).status());
+        assertEquals(400, postRefund(new RefundService.CreateRefundRequest(pending.id(), "return-31",
+                "key-31", "soporte@example.com", new BigDecimal("10.123"), "Motivo")).status());
+        assertEquals(400, postRefund(new RefundService.CreateRefundRequest(pending.id(), "return-31",
+                "key-31", "soporte@example.com", BigDecimal.ZERO, "Motivo")).status());
+        assertEquals(400, postRefund(new RefundService.CreateRefundRequest(pending.id(), "return-31",
+                "key-31", "soporte@example.com", new BigDecimal("10000"), "   ")).status());
+        assertEquals(400, postRefund(new RefundService.CreateRefundRequest("missing payment",
+                "return-31", "key-31", "soporte@example.com", new BigDecimal("10000"), "Motivo"))
+                .status());
+
+        approve(pending.id(), "evt-refund-4");
+        assertEquals(201, postRefund(valid).status());
+        assertEquals(409, postRefund(new RefundService.CreateRefundRequest(pending.id(), "return-30",
+                "key-32", "soporte@example.com", new BigDecimal("10000"), "Motivo duplicado"))
+                .status());
+        assertEquals(404, getRaw("GET", "/api/v1/payments/internal/refunds/does-not-exist",
+                internalKey).status());
+        assertEquals(404, getRaw("GET",
+                "/api/v1/payments/internal/by-order/order-sin-pago", internalKey).status());
+    }
+
+    private void approve(String paymentId, String eventId) {
+        String ts = "1760000000";
+        var response = postWebhook(signature(paymentId, eventId, ts), eventId,
+                new PaymentController.WebhookRequest(eventId, paymentId, "approved"));
+        assertEquals(200, response.status());
+    }
+
+    private RawResponse postRefund(RefundService.CreateRefundRequest request) {
+        return internal("POST", "/api/v1/payments/internal/refunds", internalKey, request);
+    }
+
+    private RawResponse postRawWithKey(String method, String path, String key) {
+        return internal(method, path, key, null);
+    }
+
+    private RawResponse getRaw(String method, String path, String key) {
+        return internal(method, path, key, null);
+    }
+
+    private RawResponse internal(String method, String path, String key, Object body) {
+        if ("GET".equals(method)) {
+            var spec = http.get().uri(path);
+            if (key != null) {
+                spec = spec.header("X-Internal-Api-Key", key);
+            }
+            return exchange(spec);
+        }
+        if ("POST".equals(method)) {
+            var spec = http.post().uri(path);
+            if (key != null) {
+                spec = spec.header("X-Internal-Api-Key", key);
+            }
+            return body == null
+                    ? exchange(spec)
+                    : exchange(spec.body(body));
+        }
+        throw new IllegalArgumentException(method);
+    }
+
+    private RawResponse exchange(RestClient.RequestHeadersSpec<?> spec) {
+        return spec.exchange((req, res) -> new RawResponse(res.getStatusCode().value(),
+                new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)));
+    }
+
+    private <T> T read(RawResponse response, Class<T> type) {
+        try {
+            return tools.jackson.databind.json.JsonMapper.builder()
+                    .build()
+                    .readValue(response.body(), type);
+        } catch (Exception exception) {
+            throw new IllegalStateException("no se pudo leer la respuesta: " + response.body(),
+                    exception);
+        }
+    }
+
     private PaymentController.PaymentResponse createTransfer(String orderId, String email) {
         orders.put(new OrderSnapshot(orderId, email, "PENDING_PAYMENT", new BigDecimal("200000")));
         return createPayment(orderId, email, "TRANSFER");
@@ -649,6 +877,7 @@ class PaymentFlowIntegrationTest {
 
     private PaymentController.PaymentResponse createPayment(String orderId, String email,
                                                             String method) {
+        orders.put(new OrderSnapshot(orderId, email, "PENDING_PAYMENT", new BigDecimal("200000")));
         return http.post()
                 .uri("/api/v1/payments")
                 .header("Authorization", "Bearer " + token(email))

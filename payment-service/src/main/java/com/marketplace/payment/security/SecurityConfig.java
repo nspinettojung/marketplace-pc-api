@@ -23,6 +23,8 @@ public class SecurityConfig {
                         .requestMatchers("/actuator", "/actuator/**").permitAll()
                         // El webhook lo llama el proveedor: se autentica con firma, no con JWT.
                         .requestMatchers("/api/v1/payments/webhooks/**").permitAll()
+                        // Endpoints internos de reembolsos: protegidos con X-Internal-Api-Key.
+                        .requestMatchers("/api/v1/payments/internal/**").permitAll()
                         .anyRequest().hasAnyRole("BUYER", "SELLER", "ADMIN", "SUPPORT"))
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint((request, response, exception) -> {

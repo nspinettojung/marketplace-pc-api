@@ -8,6 +8,8 @@ import com.marketplace.order.catalog.OfferSnapshot;
 import com.marketplace.order.inventory.InventoryClient;
 import com.marketplace.order.inventory.ReservationConflictException;
 import com.marketplace.order.inventory.ReservationItem;
+import com.marketplace.order.payment.PaymentClient;
+import com.marketplace.order.payment.PaymentClientException;
 import com.marketplace.order.model.Order;
 import com.marketplace.order.model.OrderItem;
 import com.marketplace.order.model.OrderStatus;
@@ -58,6 +60,7 @@ class OrderFlowIntegrationTest {
     @Autowired FakeCart cart;
     @Autowired FakeCatalog catalog;
     @Autowired FakeInventory inventory;
+    @Autowired FakePayment payments;
     @Autowired OrderRepository orders;
     @Autowired CheckoutIdempotencyRepository idempotency;
     @Autowired ReturnRequestRepository returns;
@@ -84,6 +87,12 @@ class OrderFlowIntegrationTest {
         @Primary
         FakeInventory inventoryClient() {
             return new FakeInventory();
+        }
+
+        @Bean
+        @Primary
+        FakePayment paymentClient() {
+            return new FakePayment();
         }
     }
 
@@ -156,12 +165,106 @@ class OrderFlowIntegrationTest {
         }
     }
 
+    static class FakePayment implements PaymentClient {
+
+        record OrderPayment(String orderId, String status, BigDecimal amountArs) {
+        }
+
+        private final Map<String, OrderPayment> orderPayments = new HashMap<>();
+        private final Map<String, RefundSnapshot> byIdempotencyKey = new HashMap<>();
+        private final List<CreateRefundRequest> created = new ArrayList<>();
+        private final List<String> retried = new ArrayList<>();
+        private RuntimeException failure;
+        private String refundStatus = "REFUNDED";
+        private String refundError;
+
+        @Override
+        public PaymentSnapshot byOrder(String orderId) {
+            if (failure != null) {
+                throw failure;
+            }
+            OrderPayment payment = orderPayments.get(orderId);
+            if (payment == null) {
+                throw new PaymentClientException(404, "orden sin pago");
+            }
+            return new PaymentSnapshot("pay-" + orderId, payment.orderId(), payment.status(),
+                    payment.amountArs(), "MERCADO_PAGO");
+        }
+
+        @Override
+        public RefundSnapshot createRefund(CreateRefundRequest request) {
+            if (failure != null) {
+                throw failure;
+            }
+            RefundSnapshot existing = byIdempotencyKey.get(request.idempotencyKey());
+            if (existing != null) {
+                return existing;
+            }
+            created.add(request);
+            String refundId = "reemb-" + request.returnId();
+            RefundSnapshot snapshot = new RefundSnapshot(refundId, request.paymentId(),
+                    request.returnId(), refundStatus, request.amountArs(), null, refundError);
+            byIdempotencyKey.put(request.idempotencyKey(), snapshot);
+            return snapshot;
+        }
+
+        @Override
+        public RefundSnapshot refund(String refundId) {
+            return byIdempotencyKey.values().stream()
+                    .filter(item -> item.id().equals(refundId))
+                    .findFirst()
+                    .orElseThrow(() -> new PaymentClientException(404, "reembolso no encontrado"));
+        }
+
+        @Override
+        public RefundSnapshot retryRefund(String refundId) {
+            if (failure != null) {
+                throw failure;
+            }
+            retried.add(refundId);
+            RefundSnapshot current = refund(refundId);
+            RefundSnapshot updated = new RefundSnapshot(current.id(), current.paymentId(),
+                    current.returnId(), refundStatus, current.amountArs(),
+                    "reemb-" + refundId, refundStatus.equals("REFUNDED") ? null : refundError);
+            byIdempotencyKey.put(current.returnId(), updated);
+            return updated;
+        }
+
+        void putPayment(String orderId, String status, BigDecimal amountArs) {
+            orderPayments.put(orderId, new OrderPayment(orderId, status, amountArs));
+        }
+
+        void defaultApprovedPayment(String orderId) {
+            putPayment(orderId, "APPROVED", new BigDecimal("100000"));
+        }
+
+        void failWith(RuntimeException error) {
+            this.failure = error;
+        }
+
+        void refundOutcome(String status, String error) {
+            this.refundStatus = status;
+            this.refundError = error;
+        }
+
+        void reset() {
+            orderPayments.clear();
+            byIdempotencyKey.clear();
+            created.clear();
+            retried.clear();
+            failure = null;
+            refundStatus = "REFUNDED";
+            refundError = null;
+        }
+    }
+
     @BeforeEach
     void setUp() {
         http = RestClient.builder().baseUrl("http://localhost:" + port).build();
         cart.reset();
         catalog.reset();
         inventory.reset();
+        payments.reset();
         returns.deleteAll();
         statusHistory.deleteAll();
         orders.deleteAll();
@@ -940,6 +1043,7 @@ class OrderFlowIntegrationTest {
         String first = subOrderOf(created, "seller-1").id();
         String second = subOrderOf(created, "seller-2").id();
         postInternal("/api/v1/orders/{id}/payment", created.id(), internalApiKey);
+        payments.defaultApprovedPayment(created.id());
         for (String subOrderId : List.of(first, second)) {
             patchSubOrderStatus(subOrderId, "PREPARING", internalApiKey);
             patchSubOrderStatus(subOrderId, "SHIPPED", internalApiKey);
@@ -969,6 +1073,169 @@ class OrderFlowIntegrationTest {
                 "LEGACY_ADMIN").status());
     }
 
+    @Test
+    void approvesReturnThroughPaymentServiceAndConfirmsRefundWithIdempotency() {
+        DeliveredOrder delivered = deliverSingleSellerOrder();
+        String returnId = createPendingReturn(delivered.orderId(), delivered.subOrderId());
+
+        RawResponse approved = postResolveReturn(returnId, "approve", "soporte@example.com",
+                "Aprobada", "SUPPORT");
+
+        assertEquals(200, approved.status(), approved.body());
+        assertTrue(approved.body().contains("\"status\":\"REFUNDED\""));
+        assertTrue(approved.body().contains("\"refundId\":\"reemb-" + returnId + "\""));
+        assertTrue(approved.body().contains("\"resolutionNote\":\"Aprobada\""));
+        assertTrue(approved.body().contains("\"refundAmountArs\":100000"));
+        assertEquals(1, payments.created.size());
+        var refundRequest = payments.created.get(0);
+        assertEquals("pay-" + delivered.orderId(), refundRequest.paymentId());
+        assertEquals(returnId, refundRequest.returnId());
+        assertEquals(returnId, refundRequest.idempotencyKey());
+        assertEquals("soporte@example.com", refundRequest.requestedBy());
+        assertEquals(0, refundRequest.amountArs().compareTo(new BigDecimal("100000")));
+        assertEquals("Producto dañado", refundRequest.reason());
+
+        OrderController.OrderResponse detail = getOrderAs(delivered.orderId(), "ana@example.com");
+        assertEquals("REFUNDED", detail.status());
+        assertEquals("REFUNDED", subOrderOf(detail, "seller-1").status());
+        assertEquals(List.of("PENDING_PAYMENT", "PAID", "PREPARING", "SHIPPED", "DELIVERED",
+                        "RETURN_REQUESTED", "REFUND_PENDING", "REFUNDED"),
+                subOrderOf(detail, "seller-1").history().stream()
+                        .map(OrderController.StatusHistoryResponse::status).toList());
+
+        assertEquals(200, postResolveReturn(returnId, "approve", "admin@example.com", null,
+                "ADMIN").status());
+        assertEquals(1, payments.created.size());
+    }
+
+    @Test
+    void keepsReturnRefundPendingWhenProviderFailsAndRetriesUntilConfirmed() {
+        DeliveredOrder delivered = deliverSingleSellerOrder();
+        String returnId = createPendingReturn(delivered.orderId(), delivered.subOrderId());
+        payments.refundOutcome("FAILED", "proveedor caído");
+
+        RawResponse approved = postResolveReturn(returnId, "approve", "admin@example.com", null,
+                "ADMIN");
+
+        assertEquals(200, approved.status(), approved.body());
+        assertTrue(approved.body().contains("\"status\":\"REFUND_PENDING\""));
+        assertTrue(approved.body().contains("\"refundId\":\"reemb-" + returnId + "\""));
+        assertTrue(approved.body().contains("proveedor caído"));
+        assertEquals(ReturnStatus.REFUND_PENDING,
+                returns.findById(returnId).orElseThrow().getStatus());
+        assertEquals("REFUND_PENDING", getOrderAs(delivered.orderId(), "ana@example.com").status());
+        assertEquals(1, payments.created.size());
+        assertEquals(0, payments.retried.size());
+
+        assertEquals(401, postRetryRefunds(null).status());
+        assertEquals(401, postRetryRefunds("clave-mala").status());
+        payments.refundOutcome("REFUNDED", null);
+        assertEquals(200, postRetryRefunds(internalApiKey).status());
+
+        RawResponse confirmed = getReturn(returnId, "admin@example.com", "ADMIN");
+        assertTrue(confirmed.body().contains("\"status\":\"REFUNDED\""));
+        assertEquals("REFUNDED", getOrderAs(delivered.orderId(), "ana@example.com").status());
+        assertEquals(List.of("reemb-" + returnId), payments.retried);
+
+        assertEquals(200, postRetryRefunds(internalApiKey).status());
+        assertEquals(1, payments.retried.size());
+        assertEquals("refund-confirmed:" + returnId,
+                getOrderAs(delivered.orderId(), "ana@example.com").subOrders().get(0)
+                        .history().getLast().note());
+    }
+
+    @Test
+    void keepsReturnPendingWhenPaymentServiceIsUnavailableAndRecoversOnRetry() {
+        DeliveredOrder delivered = deliverSingleSellerOrder();
+        String returnId = createPendingReturn(delivered.orderId(), delivered.subOrderId());
+        payments.failWith(new PaymentClientException(503, "payment-service caído"));
+
+        RawResponse approved = postResolveReturn(returnId, "approve", "admin@example.com", null,
+                "ADMIN");
+
+        assertEquals(200, approved.status(), approved.body());
+        assertTrue(approved.body().contains("\"status\":\"REFUND_PENDING\""));
+        assertTrue(approved.body().contains("payment-service caído"));
+        assertEquals(0, payments.created.size());
+        assertEquals("REFUND_PENDING", getOrderAs(delivered.orderId(), "ana@example.com").status());
+
+        payments.failWith(null);
+        assertEquals(200, postRetryRefunds(internalApiKey).status());
+        assertTrue(getReturn(returnId, "admin@example.com", "ADMIN").body()
+                .contains("\"status\":\"REFUNDED\""));
+        assertEquals(1, payments.created.size());
+        assertEquals(returnId, payments.created.get(0).idempotencyKey());
+    }
+
+    @Test
+    void waitsForApprovedPaymentBeforeRefundingAndDoesNotRestock() {
+        DeliveredOrder delivered = deliverSingleSellerOrder();
+        String returnId = createPendingReturn(delivered.orderId(), delivered.subOrderId());
+        payments.putPayment(delivered.orderId(), "PENDING", new BigDecimal("100000"));
+
+        RawResponse approved = postResolveReturn(returnId, "approve", "admin@example.com", null,
+                "ADMIN");
+
+        assertEquals(200, approved.status(), approved.body());
+        assertTrue(approved.body().contains("\"status\":\"REFUND_PENDING\""));
+        assertTrue(approved.body().contains("el pago de la orden no está aprobado"));
+        assertEquals(0, payments.created.size());
+        assertEquals(1, inventory.reservations.size());
+
+        payments.putPayment(delivered.orderId(), "APPROVED", new BigDecimal("100000"));
+        assertEquals(200, postRetryRefunds(internalApiKey).status());
+        assertTrue(getReturn(returnId, "admin@example.com", "ADMIN").body()
+                .contains("\"status\":\"REFUNDED\""));
+        assertEquals(1, inventory.reservations.size());
+    }
+
+    @Test
+    void partialRefundPendingKeepsGlobalOrderPendingUntilProviderConfirms() {
+        cart.set(new CartSnapshot("cart-1", List.of(
+                item("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 1),
+                item("offer-2", "ram-1", "RAM 16GB", "seller-2", "50000", 1)),
+                new BigDecimal("150000")));
+        catalog.put(offer("offer-1", "cpu-1", "Ryzen 5 7600", "seller-1", "100000", 5, true));
+        catalog.put(offer("offer-2", "ram-1", "RAM 16GB", "seller-2", "50000", 5, true));
+        OrderController.OrderResponse created = postOrder("ana@example.com").getBody();
+        assertNotNull(created);
+        String first = subOrderOf(created, "seller-1").id();
+        String second = subOrderOf(created, "seller-2").id();
+        postInternal("/api/v1/orders/{id}/payment", created.id(), internalApiKey);
+        payments.putPayment(created.id(), "APPROVED", new BigDecimal("150000"));
+        for (String subOrderId : List.of(first, second)) {
+            patchSubOrderStatus(subOrderId, "PREPARING", internalApiKey);
+            patchSubOrderStatus(subOrderId, "SHIPPED", internalApiKey);
+            patchSubOrderStatus(subOrderId, "DELIVERED", internalApiKey);
+        }
+
+        String returnId = createPendingReturn(created.id(), first);
+        payments.refundOutcome("FAILED", "sin conexión");
+        assertEquals(200, postResolveReturn(returnId, "approve", "admin@example.com", null,
+                "ADMIN").status());
+        OrderController.OrderResponse pending = getOrderAs(created.id(), "ana@example.com");
+        assertEquals("REFUND_PENDING", pending.status());
+        assertEquals("REFUND_PENDING", subOrderOf(pending, "seller-1").status());
+        assertEquals("DELIVERED", subOrderOf(pending, "seller-2").status());
+        assertEquals(0, payments.created.get(0).amountArs().compareTo(new BigDecimal("100000")));
+
+        payments.refundOutcome("REFUNDED", null);
+        assertEquals(200, postRetryRefunds(internalApiKey).status());
+        OrderController.OrderResponse resolved = getOrderAs(created.id(), "ana@example.com");
+        assertEquals("DELIVERED", resolved.status());
+        assertEquals("REFUNDED", subOrderOf(resolved, "seller-1").status());
+        assertEquals("DELIVERED", subOrderOf(resolved, "seller-2").status());
+    }
+
+    private RawResponse postRetryRefunds(String apiKey) {
+        var spec = http.post().uri("/api/v1/orders/internal/returns/refunds/retry");
+        if (apiKey != null) {
+            spec = spec.header("X-Internal-Api-Key", apiKey);
+        }
+        return spec.exchange((request, response) -> new RawResponse(response.getStatusCode().value(),
+                new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)));
+    }
+
     record DeliveredOrder(String orderId, String subOrderId) {
     }
 
@@ -977,6 +1244,7 @@ class OrderFlowIntegrationTest {
         assertNotNull(order);
         String subOrderId = subOrderOf(order, "seller-1").id();
         postInternal("/api/v1/orders/{id}/payment", order.id(), internalApiKey);
+        payments.defaultApprovedPayment(order.id());
         patchSubOrderStatus(subOrderId, "PREPARING", internalApiKey);
         patchSubOrderStatus(subOrderId, "SHIPPED", internalApiKey);
         patchSubOrderStatus(subOrderId, "DELIVERED", internalApiKey);

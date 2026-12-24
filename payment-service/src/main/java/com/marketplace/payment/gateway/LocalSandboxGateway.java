@@ -14,4 +14,10 @@ public class LocalSandboxGateway implements MercadoPagoGateway {
         return new Preference(preferenceId,
                 "https://sandbox.mercadopago.com.ar/checkout/v1/redirect?pref_id=" + preferenceId);
     }
+
+    @Override
+    public RefundResult createRefund(String refundId, String paymentReference, BigDecimal amountArs,
+                                     String reason) {
+        return new RefundResult("reemb-" + refundId);
+    }
 }

@@ -11,4 +11,6 @@ public interface ReturnRequestRepository extends JpaRepository<ReturnRequest, St
     boolean existsBySubOrderIdAndStatus(String subOrderId, ReturnStatus status);
 
     List<ReturnRequest> findByBuyerEmailOrderByCreatedAtDesc(String buyerEmail);
+
+    List<ReturnRequest> findByStatus(ReturnStatus status);
 }
