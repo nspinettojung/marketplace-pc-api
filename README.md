@@ -21,7 +21,7 @@ Proyecto de portfolio: el foco está en el modelado del dominio, la consistencia
 - **Envíos**: cotización por zona y peso, etiquetas PDF, tracking, retiro en sucursal/local y webhooks idempotentes.
 - **Reseñas**: calificación de productos con compra verificada.
 - **Facturación**: factura de venta y comisión del marketplace, PDF, e idempotencia por orden.
-- **Backoffice**: reportes de GMV, órdenes, conversión, comisiones, top productos y top vendedores, con exportación CSV.
+- **Backoffice**: reportes de GMV, órdenes, conversión, comisiones, monto a liquidar, top productos y top vendedores, con exportación CSV.
 - **Seguridad**: validación de IDs, textos y cantidades; RBAC con roles `BUYER/SELLER/ADMIN/SUPPORT`; clave interna comparada en tiempo constante; `401` uniforme para `Bearer` inválido o vencido y `403` para permisos insuficientes; secretos obligatorios por entorno en Docker y guard de arranque que rechaza los defaults de desarrollo.
 
 ## Arquitectura
@@ -109,6 +109,7 @@ Sin `.env`, Compose falla a propósito (`${VAR:?}`). La imagen final corre con u
 - Errores uniformes en JSON, con validación de entrada y límites explícitos.
 - Devoluciones (`order-service`): `POST /api/v1/orders/{orderId}/sub-orders/{subOrderId}/returns` (comprador dueño), `GET /api/v1/orders/returns` (propias), `GET /api/v1/orders/returns/{id}` (dueño o `ADMIN`/`SUPPORT`) y `POST /api/v1/orders/returns/{id}/approve` o `/reject` (`ROLE_ADMIN`/`ROLE_SUPPORT`). Ventana configurable con `RETURNS_WINDOW_DAYS` (default 10 días desde `DELIVERED`); `OrderResponse` incluye `deliveredAt` e historial de estados por suborden. Aprobar deja la devolución en `REFUND_PENDING` hasta que `payment-service` confirme el reembolso (`REFUNDED`); reintento interno en `POST /api/v1/orders/internal/returns/refunds/retry` (`X-Internal-Api-Key`).
 - Reembolsos (`payment-service`, uso interno con `X-Internal-Api-Key`): `POST /api/v1/payments/internal/refunds` (idempotente por `idempotencyKey`, valida pago aprobado y tope por pago), `GET /api/v1/payments/internal/refunds/{id}`, `POST /api/v1/payments/internal/refunds/{id}/retry`, `GET /api/v1/payments/internal/refunds/payment/{paymentId}`, `POST /api/v1/payments/internal/refunds/retry` y `GET /api/v1/payments/internal/by-order/{orderId}`. Los reembolsos `MERCADO_PAGO` pasan por el gateway (sandbox local sin `MERCADOPAGO_ACCESS_TOKEN`); los de `TRANSFER` se registran manualmente como `REFUNDED`.
+- Liquidación (`order-service`, uso interno con `X-Internal-Api-Key`): `GET /api/v1/orders/internal/settlement?from&to` calcula por suborden si está elegible (`DELIVERED` y `deliveredAt + SETTLEMENT_HOLDING_DAYS <= now`, excluyendo devueltas/reembolsadas) y devuelve `amountToSettleArs`, `eligibleAt` y `eligibleTotalArs`. `backoffice-service` expone ese total como `amountToSettleArs` en `/api/v1/backoffice/reports/summary` y como fila `a_liquidar` en `summary.csv`. Solo cálculo y reporte: no se ejecuta payout.
 - Documentación interactiva por servicio: `http://localhost:<puerto>/v3/api-docs` (OpenAPI 3.1) y `http://localhost:<puerto>/swagger-ui.html`. Los endpoints `/internal/**` no aparecen en la spec pública.
 - Observabilidad por servicio: `GET /actuator/health` es público; `GET /actuator/prometheus` y el resto de `/actuator/**` requieren `X-Internal-Api-Key`. Toda respuesta lleva `X-Correlation-Id` (se propaga o se genera) y los logs del perfil `docker` son JSON ECS con ese ID.
 - Gateway: el gateway propaga el correlation ID al servicio destino y responde preflight CORS. Los orígenes permitidos se configuran con `GATEWAY_CORS_ALLOWED_ORIGINS` (default `http://localhost:3000,http://localhost:5173`); el límite por IP usa `GATEWAY_RATE_LIMIT_RPS`/`GATEWAY_RATE_LIMIT_BURST` y devuelve `429` con `Retry-After`; `GATEWAY_MAX_REQUEST_SIZE` (default `1MB`) limita el cuerpo. La cabecera `X-Gateway-Route` identifica el servicio elegido.
@@ -123,8 +124,9 @@ Sin `.env`, Compose falla a propósito (`${VAR:?}`). La imagen final corre con u
 - Fase 4.4: RBAC base (roles compartidos, `roles` + `role` en JWT, asignación interna de roles, aprobación `ROLE_ADMIN` → `SELLER` y matriz 401/403). Fase 4 completa.
 - Fase 5.1: devoluciones y arrepentimiento con `deliveredAt`, historial de estados por suborden, ventana configurable de 10 días y resolución `ADMIN`/`SUPPORT`.
 - Fase 5.2: reembolsos totales/parciales idempotentes en `payment-service` (gateway Mercado Pago + sandbox local, registro manual para transferencia) y orquestación desde `order-service` con `REFUND_PENDING`, reintento programado y sin reposición de stock.
-- Suite: **359 tests, 0 fallos**.
-- Próximas fases (5.3 a 7): nota de crédito, retención, conciliación y split; catálogo en SQL con moderación e imágenes; refresh tokens, login con Google, datos fiscales y administración.
+- Fase 5.3: retención configurable (`SETTLEMENT_HOLDING_DAYS`, default 15 días) y cálculo de elegibilidad por suborden con endpoint interno en `order-service` y columna `a_liquidar` en el resumen/CSV del backoffice (sin payout real).
+- Suite: **361 tests, 0 fallos**.
+- Próximas fases (5.4 a 7): nota de crédito, conciliación y split; catálogo en SQL con moderación e imágenes; refresh tokens, login con Google, datos fiscales y administración.
 
 ## Limitaciones conocidas
 
@@ -134,6 +136,7 @@ Sin `.env`, Compose falla a propósito (`${VAR:?}`). La imagen final corre con u
 - La spec OpenAPI se genera en runtime sin descripciones ni ejemplos por campo; Swagger UI sigue sirviéndose desde cada servicio y el gateway no lo expone.
 - Los defaults de desarrollo de JWT y clave interna están versionados solo para local/test; el perfil `docker` los rechaza.
 - Los reembolsos no reponen stock automáticamente ni emiten nota de crédito (5.3), y no tienen tope de reintentos ni dead-letter; la integración real con Mercado Pago usa `payment.getProviderReference()` (hoy `preferenceId`, pendiente de mapear al ID de pago del proveedor).
+- La liquidación (5.3) usa un período fijo global desde `deliveredAt`, sin retención de fondos ni payout real, sin historial de liquidaciones y sin deducción de comisión del monto `a_liquidar`.
 
 ## Documentación
 

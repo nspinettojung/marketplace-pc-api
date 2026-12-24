@@ -7,6 +7,7 @@ import com.marketplace.backoffice.order.OrderSnapshot;
 import com.marketplace.backoffice.order.OrderSnapshot.ItemSnapshot;
 import com.marketplace.backoffice.order.OrderSnapshot.SubOrderSnapshot;
 import com.marketplace.backoffice.seller.SellerClient;
+import com.marketplace.backoffice.settlement.SettlementClient;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -36,11 +37,14 @@ public class ReportService {
     private final OrderClient orders;
     private final InvoiceClient invoices;
     private final SellerClient sellers;
+    private final SettlementClient settlements;
 
-    public ReportService(OrderClient orders, InvoiceClient invoices, SellerClient sellers) {
+    public ReportService(OrderClient orders, InvoiceClient invoices, SellerClient sellers,
+                         SettlementClient settlements) {
         this.orders = orders;
         this.invoices = invoices;
         this.sellers = sellers;
+        this.settlements = settlements;
     }
 
     public SummaryReport summary(LocalDate from, LocalDate to) {
@@ -70,9 +74,10 @@ public class ReportService {
         BigDecimal average = paid == 0
                 ? BigDecimal.ZERO.setScale(2)
                 : gmv.divide(BigDecimal.valueOf(paid), 2, RoundingMode.HALF_UP);
+        BigDecimal toSettle = money(settlements.eligibleTotal(range.from(), range.to()));
 
         return new SummaryReport(gmv, total, paid, cancelled, pending, conversion, commission,
-                average);
+                average, toSettle);
     }
 
     public List<TopProductReport> topProducts(LocalDate from, LocalDate to, int limit) {

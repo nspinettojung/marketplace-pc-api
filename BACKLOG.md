@@ -39,6 +39,7 @@ Las historias 1 a 4 son las acordadas en la conversación. Las 5 a 14 están **r
 | 4.4 | RBAC base: roles BUYER/SELLER/ADMIN/SUPPORT en el JWT, aprobación ADMIN → SELLER y matriz 401/403 | ✅ |
 | 5.1 | Devoluciones y arrepentimiento: historial de estados, `deliveredAt`, ventana configurable y aprobación/rechazo ADMIN/SUPPORT | ✅ |
 | 5.2 | Reembolsos: `Refund` en payment-service (total/parcial, idempotente, gateway + sandbox, manual para transferencia) y orquestación desde order-service con `REFUND_PENDING` y reintento | ✅ |
+| 5.3 | Retención y elegibilidad de liquidación: cálculo por suborden tras el período de retención, endpoint interno y columna `a_liquidar` en el backoffice (sin payout real) | ✅ |
 
 ## Deuda técnica saldada
 
@@ -61,9 +62,10 @@ Las historias 1 a 4 son las acordadas en la conversación. Las 5 a 14 están **r
 - RBAC base: roles `BUYER/SELLER/ADMIN/SUPPORT` compartidos, JWT con `roles` + `role` legacy, endpoint interno de asignación de roles, aprobación de vendedores con `ROLE_ADMIN` que asigna `SELLER` en identidad y matriz 401/403 en identidad, vendedores y backoffice.
 - Devoluciones (5.1): `deliveredAt` e historial de estados por suborden, `ReturnRequest` con ventana configurable `RETURNS_WINDOW_DAYS` (10 días), una solicitud abierta por suborden, transiciones `DELIVERED → RETURN_REQUESTED → REFUNDED` (o vuelta a `DELIVERED` al rechazar) y resolución restringida a `ADMIN`/`SUPPORT`.
 - Reembolsos (5.2): `Refund` con total/parcial, motivo, estado, referencia y clave de idempotencia; endpoints internos protegidos con `X-Internal-Api-Key`, validación de pago aprobado y tope por pago, gateway Mercado Pago + sandbox local, registro manual para transferencias, y orquestación desde la aprobación con `REFUND_PENDING`, reintento programado y sin reposición de stock.
+- Retención y elegibilidad de liquidación (5.3): retención configurable `SETTLEMENT_HOLDING_DAYS` (15 días desde `deliveredAt`), `GET /api/v1/orders/internal/settlement` que calcula por suborden (`DELIVERED` y retención cumplida, excluyendo devueltas/reembolsadas), y `amountToSettleArs` / fila `a_liquidar` en el resumen y CSV del backoffice (solo cálculo, sin payout).
 - Postgres + Flyway, Docker Compose y CI para reproducir el entorno.
 
-Quedan pendientes las Fases 5.3 a 5.5 y 6 a 7 del plan (nota de crédito, retención, conciliación, split, catálogo SQL, media, cuentas y administración), sacar la búsqueda/filtros/paginación del catálogo de memoria a SQL, validar `docker compose up --build` con Docker real, y el resto de la deuda por historia anotada en `PROGRESS.md`.
+Quedan pendientes las Fases 5.4 y 5.5 y 6 a 7 del plan (nota de crédito, conciliación, split, catálogo SQL, media, cuentas y administración), sacar la búsqueda/filtros/paginación del catálogo de memoria a SQL, validar `docker compose up --build` con Docker real, y el resto de la deuda por historia anotada en `PROGRESS.md`.
 
 ## Referencias del PRD
 

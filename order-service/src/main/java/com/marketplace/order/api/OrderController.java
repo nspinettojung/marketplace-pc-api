@@ -5,6 +5,7 @@ import com.marketplace.order.model.OrderItem;
 import com.marketplace.order.model.SubOrder;
 import com.marketplace.order.repository.SubOrderStatusHistoryRepository;
 import com.marketplace.order.service.OrderService;
+import com.marketplace.order.settlement.SettlementService;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -32,10 +33,13 @@ public class OrderController {
 
     private final OrderService orders;
     private final SubOrderStatusHistoryRepository statusHistory;
+    private final SettlementService settlements;
 
-    public OrderController(OrderService orders, SubOrderStatusHistoryRepository statusHistory) {
+    public OrderController(OrderService orders, SubOrderStatusHistoryRepository statusHistory,
+                           SettlementService settlements) {
         this.orders = orders;
         this.statusHistory = statusHistory;
+        this.settlements = settlements;
     }
 
     public record ItemResponse(String offerId, String productId, String name,
@@ -121,6 +125,16 @@ public class OrderController {
             @RequestParam(name = "to") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to,
             @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey) {
         return orders.report(from, to, apiKey).stream().map(this::toResponse).toList();
+    }
+
+    @GetMapping("/internal/settlement")
+    public SettlementService.SettlementResponse settlement(
+            @RequestParam(name = "from", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
+            @RequestParam(name = "to", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to,
+            @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey) {
+        return settlements.settlement(from, to, apiKey);
     }
 
     @PostMapping("/internal/returns/refunds/retry")

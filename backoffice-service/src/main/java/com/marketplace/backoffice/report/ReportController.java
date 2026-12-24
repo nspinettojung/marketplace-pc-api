@@ -55,6 +55,7 @@ public class ReportController {
         rows.add(List.of("tasa_conversion", value(report.conversionRate())));
         rows.add(List.of("comision_ars", value(report.commissionArs())));
         rows.add(List.of("ticket_promedio_ars", value(report.averageOrderValueArs())));
+        rows.add(List.of("a_liquidar", value(report.amountToSettleArs())));
         return csv("resumen.csv", rows);
     }
 

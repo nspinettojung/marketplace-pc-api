@@ -9,6 +9,8 @@ import com.marketplace.backoffice.report.TopProductReport;
 import com.marketplace.backoffice.report.TopSellerReport;
 import com.marketplace.backoffice.seller.SellerClient;
 import com.marketplace.backoffice.seller.SellerSnapshot;
+import com.marketplace.backoffice.settlement.SettlementClient;
+import com.marketplace.backoffice.settlement.SettlementSnapshot;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -45,6 +47,7 @@ class BackofficeReportIntegrationTest {
     @Autowired FakeOrders orders;
     @Autowired FakeInvoices invoices;
     @Autowired FakeSellers sellers;
+    @Autowired FakeSettlements settlements;
 
     RestClient http;
 
@@ -67,6 +70,12 @@ class BackofficeReportIntegrationTest {
         @Primary
         FakeSellers sellerClient() {
             return new FakeSellers();
+        }
+
+        @Bean
+        @Primary
+        FakeSettlements settlementClient() {
+            return new FakeSettlements();
         }
     }
 
@@ -117,6 +126,21 @@ class BackofficeReportIntegrationTest {
         }
     }
 
+    static class FakeSettlements implements SettlementClient {
+
+        BigDecimal eligibleTotalArs = new BigDecimal("50000");
+        boolean failing;
+
+        @Override
+        public SettlementSnapshot settlement(Instant from, Instant to) {
+            if (failing) {
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                        "el servicio de órdenes no está disponible");
+            }
+            return new SettlementSnapshot(15, List.of(), eligibleTotalArs);
+        }
+    }
+
     @BeforeEach
     void setUp() {
         http = RestClient.builder().baseUrl("http://localhost:" + port).build();
@@ -125,6 +149,8 @@ class BackofficeReportIntegrationTest {
         invoices.all.clear();
         invoices.failing = false;
         sellers.all.clear();
+        settlements.eligibleTotalArs = new BigDecimal("50000");
+        settlements.failing = false;
 
         orders.all.add(order("order-1", "2026-01-10T12:00:00Z", "PAID", "100000",
                 subOrder("sub-1", "seller-1", "PAID", "60000", "cpu-1", "Ryzen 5 7600", "60000", 1),
@@ -169,6 +195,7 @@ class BackofficeReportIntegrationTest {
         assertEquals(0, report.conversionRate().compareTo(new BigDecimal("0.5000")));
         assertEquals(0, report.commissionArs().compareTo(new BigDecimal("7500")));
         assertEquals(0, report.averageOrderValueArs().compareTo(new BigDecimal("75000")));
+        assertEquals(0, report.amountToSettleArs().compareTo(new BigDecimal("50000.00")));
     }
 
     @Test
@@ -178,6 +205,7 @@ class BackofficeReportIntegrationTest {
         assertEquals(5, report.ordersTotal());
         assertEquals(3, report.ordersPaid());
         assertEquals(0, report.commissionArs().compareTo(new BigDecimal("8499")));
+        assertEquals(0, report.amountToSettleArs().compareTo(new BigDecimal("50000.00")));
     }
 
     @Test
@@ -223,6 +251,7 @@ class BackofficeReportIntegrationTest {
         assertTrue(summary.getBody().startsWith("metrica,valor\n"));
         assertTrue(summary.getBody().contains("gmv_ars,150000.00"));
         assertTrue(summary.getBody().contains("tasa_conversion,0.5000"));
+        assertTrue(summary.getBody().contains("a_liquidar,50000.00"));
 
         ResponseEntity<String> products =
                 csv("/api/v1/backoffice/reports/top-products.csv" + JANUARY);
@@ -240,12 +269,14 @@ class BackofficeReportIntegrationTest {
 
     @Test
     void returnsEmptyReportsForRangeWithoutOrders() {
+        settlements.eligibleTotalArs = BigDecimal.ZERO;
         String february = "?from=2026-02-01&to=2026-02-28";
         SummaryReport report = summary(february);
 
         assertEquals(0, report.gmvArs().compareTo(BigDecimal.ZERO));
         assertEquals(0, report.ordersTotal());
         assertEquals(0, report.conversionRate().compareTo(BigDecimal.ZERO));
+        assertEquals(0, report.amountToSettleArs().compareTo(BigDecimal.ZERO));
         assertEquals(0, topProducts(february).length);
         assertEquals(0, topSellers(february).length);
     }
@@ -282,6 +313,10 @@ class BackofficeReportIntegrationTest {
 
         orders.failing = false;
         invoices.failing = true;
+        assertEquals(502, rawGet("/api/v1/backoffice/reports/summary" + JANUARY, KEY).status());
+
+        invoices.failing = false;
+        settlements.failing = true;
         assertEquals(502, rawGet("/api/v1/backoffice/reports/summary" + JANUARY, KEY).status());
     }
 

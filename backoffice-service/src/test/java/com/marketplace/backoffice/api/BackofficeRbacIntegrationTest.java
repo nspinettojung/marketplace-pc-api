@@ -8,6 +8,8 @@ import com.marketplace.backoffice.order.OrderClient;
 import com.marketplace.backoffice.order.OrderSnapshot;
 import com.marketplace.backoffice.seller.SellerClient;
 import com.marketplace.backoffice.seller.SellerSnapshot;
+import com.marketplace.backoffice.settlement.SettlementClient;
+import com.marketplace.backoffice.settlement.SettlementSnapshot;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
@@ -63,6 +65,15 @@ class BackofficeRbacIntegrationTest {
                 @Override
                 public List<SellerSnapshot> byIds(java.util.Collection<String> ids) {
                     return List.of();
+                }
+            };
+        }
+
+        @Bean @Primary SettlementClient settlementClient() {
+            return new SettlementClient() {
+                @Override
+                public SettlementSnapshot settlement(Instant from, Instant to) {
+                    return new SettlementSnapshot(15, List.of(), java.math.BigDecimal.ZERO);
                 }
             };
         }
