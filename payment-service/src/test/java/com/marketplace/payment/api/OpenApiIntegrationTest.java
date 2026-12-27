@@ -24,7 +24,9 @@ class OpenApiIntegrationTest {
         mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.openapi").exists())
-                .andExpect(jsonPath("$.paths['/api/v1/payments']").exists());
+                .andExpect(jsonPath("$.paths['/api/v1/payments']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/payments/internal/reconciliation/run']")
+                        .doesNotExist());
     }
 
     @Test

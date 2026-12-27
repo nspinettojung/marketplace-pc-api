@@ -1,5 +1,6 @@
 package com.marketplace.payment.repository;
 
+import com.marketplace.payment.model.PaymentMethod;
 import com.marketplace.payment.model.Refund;
 import com.marketplace.payment.model.RefundStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -7,10 +8,15 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
 public interface RefundRepository extends JpaRepository<Refund, String> {
+
+    List<Refund> findByStatusAndMethodAndResolvedAtBetween(RefundStatus status,
+                                                          PaymentMethod method,
+                                                          Instant from, Instant to);
 
     Optional<Refund> findByIdempotencyKey(String idempotencyKey);
 
