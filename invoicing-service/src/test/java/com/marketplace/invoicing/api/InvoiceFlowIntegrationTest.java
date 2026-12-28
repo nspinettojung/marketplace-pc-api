@@ -6,6 +6,7 @@ import com.marketplace.invoicing.order.OrderSnapshot;
 import com.marketplace.invoicing.repository.InvoiceNumberSequenceRepository;
 import com.marketplace.invoicing.repository.InvoiceRepository;
 import com.marketplace.invoicing.security.JwtService;
+import com.marketplace.invoicing.seller.CommissionProfile;
 import com.marketplace.invoicing.seller.SellerClient;
 import com.marketplace.invoicing.seller.SellerSnapshot;
 import io.jsonwebtoken.Jwts;
@@ -94,6 +95,7 @@ class InvoiceFlowIntegrationTest {
         private final JwtService jwt;
         private final Map<String, SellerSnapshot> byId = new HashMap<>();
         private final Map<String, SellerSnapshot> byEmail = new HashMap<>();
+        private final Map<String, CommissionProfile> commissions = new HashMap<>();
 
         FakeSeller(JwtService jwt) {
             this.jwt = jwt;
@@ -102,6 +104,11 @@ class InvoiceFlowIntegrationTest {
         @Override
         public SellerSnapshot byId(String sellerId) {
             return byId.get(sellerId);
+        }
+
+        @Override
+        public CommissionProfile commission(String sellerId, String category) {
+            return commissions.get(sellerId + "|" + (category == null ? "" : category));
         }
 
         @Override
@@ -122,9 +129,14 @@ class InvoiceFlowIntegrationTest {
             byEmail.put(seller.email(), seller);
         }
 
+        void putCommission(String sellerId, String category, BigDecimal rate, String source) {
+            commissions.put(sellerId + "|" + category, new CommissionProfile(rate, source));
+        }
+
         void reset() {
             byId.clear();
             byEmail.clear();
+            commissions.clear();
         }
     }
 
@@ -177,6 +189,26 @@ class InvoiceFlowIntegrationTest {
         assertTrue(firstCommission.number().startsWith("A-0002-"));
         assertEquals(0, firstCommission.commissionRate().compareTo(new BigDecimal("0.05")));
         assertTrue(firstCommission.lines().get(0).description().contains("5%"));
+    }
+
+    @Test
+    void usesCommissionFromSellerServiceWithConfiguredFallback() {
+        sellers.putCommission("seller-1", "CPU", new BigDecimal("0.0300"), "SELLER");
+        sellers.putCommission("seller-2", "GPU", new BigDecimal("0.0400"), "CATEGORY");
+
+        InvoiceController.IssueResponse response = issue(ORDER_ID, PAYMENT_ID, KEY);
+
+        List<InvoiceController.InvoiceResponse> commissions = response.invoices().stream()
+                .filter(invoice -> "COMMISSION".equals(invoice.type()))
+                .toList();
+        InvoiceController.InvoiceResponse first = commissionOf(commissions, "sub-1");
+        InvoiceController.InvoiceResponse second = commissionOf(commissions, "sub-2");
+        assertEquals(0, first.commissionRate().compareTo(new BigDecimal("0.0300")));
+        assertEquals(0, first.totalArs().compareTo(new BigDecimal("3000.00")));
+        assertTrue(first.lines().get(0).description().contains("3%"));
+        assertEquals(0, second.commissionRate().compareTo(new BigDecimal("0.0400")));
+        assertEquals(0, second.totalArs().compareTo(new BigDecimal("2000.00")));
+        assertTrue(second.lines().get(0).description().contains("4%"));
     }
 
     @Test
@@ -472,11 +504,11 @@ class InvoiceFlowIntegrationTest {
                 new OrderSnapshot.SubOrderSnapshot("sub-1", "seller-1", "PAID",
                         new BigDecimal("100000"),
                         List.of(new OrderSnapshot.ItemSnapshot("offer-1", "cpu-1", "CPU Ryzen",
-                                new BigDecimal("100000"), 1, new BigDecimal("100000")))),
+                                new BigDecimal("100000"), 1, new BigDecimal("100000"))), "CPU"),
                 new OrderSnapshot.SubOrderSnapshot("sub-2", "seller-2", "PAID",
                         new BigDecimal("50000"),
                         List.of(new OrderSnapshot.ItemSnapshot("offer-2", "gpu-1", "GPU RTX",
-                                new BigDecimal("50000"), 1, new BigDecimal("50000")))));
+                                new BigDecimal("50000"), 1, new BigDecimal("50000"))), "GPU"));
     }
 
     private String token(String email) {

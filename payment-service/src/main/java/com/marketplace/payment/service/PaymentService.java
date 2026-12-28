@@ -5,9 +5,12 @@ import com.marketplace.payment.gateway.MercadoPagoGateway;
 import com.marketplace.payment.model.Payment;
 import com.marketplace.payment.model.PaymentMethod;
 import com.marketplace.payment.model.PaymentStatus;
+import com.marketplace.payment.model.PaymentSplitLine;
 import com.marketplace.payment.order.OrderClient;
 import com.marketplace.payment.order.OrderSnapshot;
 import com.marketplace.payment.repository.PaymentRepository;
+import com.marketplace.payment.repository.PaymentSplitLineRepository;
+import com.marketplace.payment.service.SplitService.SplitResult;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -16,6 +19,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
@@ -28,23 +32,28 @@ public class PaymentService {
     private static final Pattern ID_PATTERN = Pattern.compile("[A-Za-z0-9._:-]+");
 
     private final PaymentRepository payments;
+    private final PaymentSplitLineRepository splitLines;
     private final OrderClient orders;
     private final MercadoPagoGateway mercadoPago;
+    private final SplitService splits;
     private final String transferAlias;
     private final String transferCbu;
     private final String transferHolder;
     private final long transferExpiryHours;
     private final String internalApiKey;
 
-    public PaymentService(PaymentRepository payments, OrderClient orders, MercadoPagoGateway mercadoPago,
+    public PaymentService(PaymentRepository payments, PaymentSplitLineRepository splitLines,
+                          OrderClient orders, MercadoPagoGateway mercadoPago, SplitService splits,
                           @Value("${payment.transfer.alias}") String transferAlias,
                           @Value("${payment.transfer.cbu}") String transferCbu,
                           @Value("${payment.transfer.holder}") String transferHolder,
                           @Value("${payment.transfer.expiry-hours}") long transferExpiryHours,
                           @Value("${internal.api-key}") String internalApiKey) {
         this.payments = payments;
+        this.splitLines = splitLines;
         this.orders = orders;
         this.mercadoPago = mercadoPago;
+        this.splits = splits;
         this.transferAlias = transferAlias;
         this.transferCbu = transferCbu;
         this.transferHolder = transferHolder;
@@ -81,11 +90,23 @@ public class PaymentService {
             payment.transferTo(transferAlias, transferCbu, transferHolder,
                     payment.getCreatedAt().plus(transferExpiryHours, ChronoUnit.HOURS));
         } else {
+            SplitResult split = splits.calculate(order);
             MercadoPagoGateway.Preference preference = mercadoPago.createPreference(
-                    payment.getId(), payment.getAmountArs(), "Orden " + orderId);
+                    payment.getId(), payment.getAmountArs(), "Orden " + orderId,
+                    split.gatewayLines());
             payment.preference(preference.preferenceId(), preference.initPoint());
+            payments.save(payment);
+            splitLines.saveAll(splits.persist(payment.getId(), split));
+            return payment;
         }
         return payments.save(payment);
+    }
+
+    @Transactional(readOnly = true)
+    public List<PaymentSplitLine> splitByPayment(String paymentId, String apiKey) {
+        requireInternalKey(apiKey);
+        requireId(paymentId, "paymentId");
+        return splitLines.findByPaymentIdOrderBySubOrderIdAsc(paymentId);
     }
 
     @Transactional(readOnly = true)
@@ -101,13 +122,17 @@ public class PaymentService {
 
     @Transactional(readOnly = true)
     public Payment internalByOrder(String orderId, String apiKey) {
-        if (!InternalApiKeys.matches(apiKey, internalApiKey)) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "clave interna inválida");
-        }
+        requireInternalKey(apiKey);
         requireId(orderId, "orderId");
         return payments.findFirstByOrderIdAndStatus(orderId, PaymentStatus.APPROVED)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "pago aprobado no encontrado para la orden"));
+    }
+
+    private void requireInternalKey(String apiKey) {
+        if (!InternalApiKeys.matches(apiKey, internalApiKey)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "clave interna inválida");
+        }
     }
 
     private PaymentMethod method(String rawMethod) {

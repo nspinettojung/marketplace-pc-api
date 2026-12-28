@@ -7,6 +7,7 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 
 @Entity
@@ -32,20 +33,36 @@ public class Seller {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    @Column(name = "commission_rate", precision = 5, scale = 4)
+    private BigDecimal commissionRate;
+
+    @Column(name = "mp_user_id")
+    private String mpUserId;
+
     protected Seller() {
     }
 
-    public Seller(String id, String email, String legalName, String cuit, Instant createdAt) {
+    public Seller(String id, String email, String legalName, String cuit, Instant createdAt,
+                  BigDecimal commissionRate) {
         this.id = id;
         this.email = email;
         this.legalName = legalName;
         this.cuit = cuit;
         this.status = SellerStatus.PENDING;
         this.createdAt = createdAt;
+        this.commissionRate = commissionRate;
     }
 
     public void approve() {
         this.status = SellerStatus.APPROVED;
+    }
+
+    public void setCommissionRate(BigDecimal commissionRate) {
+        this.commissionRate = commissionRate;
+    }
+
+    public void linkMercadoPago(String mpUserId) {
+        this.mpUserId = mpUserId;
     }
 
     public String getId() {
@@ -70,5 +87,13 @@ public class Seller {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public BigDecimal getCommissionRate() {
+        return commissionRate;
+    }
+
+    public String getMpUserId() {
+        return mpUserId;
     }
 }

@@ -8,7 +8,11 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+
+import org.springframework.web.util.UriUtils;
 
 @Component
 public class HttpSellerClient implements SellerClient {
@@ -71,5 +75,36 @@ public class HttpSellerClient implements SellerClient {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
                     "el servicio de vendedores no está disponible");
         }
+    }
+
+    @Override
+    public CommissionProfile commission(String sellerId, String category) {
+        String path = "/api/v1/sellers/internal/" + sellerId + "/commission"
+                + (category == null || category.isBlank() ? ""
+                        : "?category=" + UriUtils.encodeQueryParam(category, StandardCharsets.UTF_8));
+        try {
+            return http.get()
+                    .uri(path)
+                    .header("X-Internal-Api-Key", internalApiKey)
+                    .exchange((request, response) -> {
+                        int status = response.getStatusCode().value();
+                        if (status == 200) {
+                            var view = response.bodyTo(CommissionView.class);
+                            return view == null ? null
+                                    : new CommissionProfile(view.commissionRate(), view.source());
+                        }
+                        if (status == 404) {
+                            return null;
+                        }
+                        throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                                "error consultando la comisión del vendedor");
+                    });
+        } catch (RestClientException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                    "el servicio de vendedores no está disponible");
+        }
+    }
+
+    private record CommissionView(BigDecimal commissionRate, String source) {
     }
 }

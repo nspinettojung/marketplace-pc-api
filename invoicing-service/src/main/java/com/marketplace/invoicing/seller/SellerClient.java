@@ -13,4 +13,10 @@ public interface SellerClient {
      * el usuario no es un vendedor registrado.
      */
     SellerSnapshot me(String authorization);
+
+    /**
+     * Comisión aplicable a un vendedor y categoría, resuelta por seller-service.
+     * Devuelve null si seller-service no tiene el dato.
+     */
+    CommissionProfile commission(String sellerId, String category);
 }

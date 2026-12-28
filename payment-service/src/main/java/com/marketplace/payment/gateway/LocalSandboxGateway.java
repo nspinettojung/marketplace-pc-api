@@ -1,6 +1,7 @@
 package com.marketplace.payment.gateway;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 /**
  * Gateway de desarrollo: evita llamar a Mercado Pago cuando no hay token.
@@ -9,7 +10,8 @@ import java.math.BigDecimal;
 public class LocalSandboxGateway implements MercadoPagoGateway {
 
     @Override
-    public Preference createPreference(String paymentId, BigDecimal amountArs, String description) {
+    public Preference createPreference(String paymentId, BigDecimal amountArs, String description,
+                                       List<SplitLine> splitLines) {
         String preferenceId = "pref-" + paymentId;
         return new Preference(preferenceId,
                 "https://sandbox.mercadopago.com.ar/checkout/v1/redirect?pref_id=" + preferenceId);

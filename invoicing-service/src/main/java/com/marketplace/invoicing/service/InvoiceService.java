@@ -8,6 +8,7 @@ import com.marketplace.invoicing.order.OrderClient;
 import com.marketplace.invoicing.order.OrderSnapshot;
 import com.marketplace.invoicing.repository.InvoiceNumberSequenceRepository;
 import com.marketplace.invoicing.repository.InvoiceRepository;
+import com.marketplace.invoicing.seller.CommissionProfile;
 import com.marketplace.invoicing.seller.SellerClient;
 import com.marketplace.invoicing.seller.SellerSnapshot;
 import org.springframework.beans.factory.annotation.Value;
@@ -95,6 +96,7 @@ public class InvoiceService {
 
         Instant issuedAt = Instant.now();
         Map<String, SellerSnapshot> sellerCache = new HashMap<>();
+        Map<String, BigDecimal> commissionCache = new HashMap<>();
         List<Invoice> created = new ArrayList<>();
         for (OrderSnapshot.SubOrderSnapshot subOrder : order.subOrders()) {
             SellerSnapshot seller = sellerCache.computeIfAbsent(subOrder.sellerId(), sellerId -> {
@@ -106,7 +108,8 @@ public class InvoiceService {
                 return snapshot;
             });
             created.add(saleInvoice(order, subOrder, seller, normalizedPaymentId, issuedAt));
-            created.add(commissionInvoice(order, subOrder, seller, normalizedPaymentId, issuedAt));
+            created.add(commissionInvoice(order, subOrder, seller, normalizedPaymentId, issuedAt,
+                    commissionRateFor(subOrder, commissionCache)));
         }
         return new IssueResult(true, invoices.saveAll(created));
     }
@@ -206,16 +209,32 @@ public class InvoiceService {
     }
 
     private Invoice commissionInvoice(OrderSnapshot order, OrderSnapshot.SubOrderSnapshot subOrder,
-                                      SellerSnapshot seller, String paymentId, Instant issuedAt) {
-        BigDecimal amount = subOrder.subtotalArs().multiply(commissionRate)
+                                      SellerSnapshot seller, String paymentId, Instant issuedAt,
+                                      BigDecimal rate) {
+        BigDecimal amount = subOrder.subtotalArs().multiply(rate)
                 .setScale(2, RoundingMode.HALF_UP);
-        String description = "Comisión marketplace " + percent(commissionRate)
+        String description = "Comisión marketplace " + percent(rate)
                 + " sobre suborden " + subOrder.id();
         List<InvoiceLine> lines = List.of(new InvoiceLine(description, 1, amount, amount));
         return new Invoice(UUID.randomUUID().toString(), InvoiceType.COMMISSION,
                 nextNumber(InvoiceType.COMMISSION), "0002", simulatedCae(), caeExpiry(issuedAt),
-                issuedAt, amount, commissionRate, order.id(), paymentId, subOrder.id(), seller.id(),
+                issuedAt, amount, rate, order.id(), paymentId, subOrder.id(), seller.id(),
                 seller.email(), seller.legalName(), seller.cuit(), order.buyerEmail(), lines);
+    }
+
+    private BigDecimal commissionRateFor(OrderSnapshot.SubOrderSnapshot subOrder,
+                                         Map<String, BigDecimal> cache) {
+        String key = subOrder.sellerId() + "|"
+                + (subOrder.category() == null ? "" : subOrder.category());
+        return cache.computeIfAbsent(key, ignored -> {
+            CommissionProfile profile = sellers.commission(subOrder.sellerId(), subOrder.category());
+            if (profile == null || profile.commissionRate() == null
+                    || profile.commissionRate().compareTo(BigDecimal.ZERO) < 0
+                    || profile.commissionRate().compareTo(BigDecimal.ONE) > 0) {
+                return commissionRate;
+            }
+            return profile.commissionRate().setScale(4, RoundingMode.HALF_UP);
+        });
     }
 
     private String nextNumber(InvoiceType type) {

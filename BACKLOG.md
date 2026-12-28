@@ -41,6 +41,7 @@ Las historias 1 a 4 son las acordadas en la conversación. Las 5 a 14 están **r
 | 5.2 | Reembolsos: `Refund` en payment-service (total/parcial, idempotente, gateway + sandbox, manual para transferencia) y orquestación desde order-service con `REFUND_PENDING` y reintento | ✅ |
 | 5.3 | Retención y elegibilidad de liquidación: cálculo por suborden tras el período de retención, endpoint interno y columna `a_liquidar` en el backoffice (sin payout real) | ✅ |
 | 5.4 | Conciliación diaria: `reconciliation_reports`, interfaz de movimientos con MP y stub local, scheduler, endpoints internos y reintento idempotente por fecha | ✅ |
+| 5.5 | Split y comisiones configurables: OAuth de vendedores con MP, fuente única de comisión (`SELLER > CATEGORY > GLOBAL`), split por suborden con `items`/`marketplace_fee`/`split`, política `MP_UNLINKED_POLICY` y facturación de comisión consistente | ✅ |
 
 ## Deuda técnica saldada
 
@@ -65,9 +66,10 @@ Las historias 1 a 4 son las acordadas en la conversación. Las 5 a 14 están **r
 - Reembolsos (5.2): `Refund` con total/parcial, motivo, estado, referencia y clave de idempotencia; endpoints internos protegidos con `X-Internal-Api-Key`, validación de pago aprobado y tope por pago, gateway Mercado Pago + sandbox local, registro manual para transferencias, y orquestación desde la aprobación con `REFUND_PENDING`, reintento programado y sin reposición de stock.
 - Retención y elegibilidad de liquidación (5.3): retención configurable `SETTLEMENT_HOLDING_DAYS` (15 días desde `deliveredAt`), `GET /api/v1/orders/internal/settlement` que calcula por suborden (`DELIVERED` y retención cumplida, excluyendo devueltas/reembolsadas), y `amountToSettleArs` / fila `a_liquidar` en el resumen y CSV del backoffice (solo cálculo, sin payout).
 - Conciliación diaria (5.4): tabla `reconciliation_reports` por fecha ART con totales, diferencia, faltantes, estado y reintentos; `MercadoPagoMovementsGateway` con adaptador HTTP y stub local; scheduler diario y endpoints internos protegidos e idempotentes por fecha, con reporte `FAILED` si el proveedor no responde.
+- Split y comisiones configurables (5.5): `sellers.commission_rate`/`mp_user_id` y `seller_mp_connections` con `state` de un solo uso; OAuth authorize/callback con adaptador HTTP o sandbox; consulta interna de comisión con precedencia `SELLER > CATEGORY > GLOBAL` (default 5%, GPU/CPU 4%, MOTHERBOARD 4.5%); `category` en subórdenes y `payment_split_lines` por suborden; payload de preferencia MP con `marketplace_fee` y `split` solo si todos los vendedores están vinculados, `MP_UNLINKED_POLICY=BLOCK|ALLOW` y facturación de comisión desde la misma fuente con respaldo fijo.
 - Postgres + Flyway, Docker Compose y CI para reproducir el entorno.
 
-Quedan pendientes las Fases 5.5 y 6 a 7 del plan (nota de crédito, conciliación, split, catálogo SQL, media, cuentas y administración), sacar la búsqueda/filtros/paginación del catálogo de memoria a SQL, validar `docker compose up --build` con Docker real, y el resto de la deuda por historia anotada en `PROGRESS.md`.
+Quedan pendientes las Fases 6 a 7 del plan (nota de crédito, catálogo SQL, media, cuentas y administración), sacar la búsqueda/filtros/paginación del catálogo de memoria a SQL, validar `docker compose up --build` con Docker real y el OAuth/split con credenciales sandbox de Mercado Pago, y el resto de la deuda por historia anotada en `PROGRESS.md`.
 
 ## Referencias del PRD
 

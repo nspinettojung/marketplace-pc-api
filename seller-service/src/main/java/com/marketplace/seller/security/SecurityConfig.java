@@ -28,7 +28,11 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/sellers/*/approve").hasRole("ADMIN")
                         // Consulta interna de datos fiscales para facturación.
                         .requestMatchers(HttpMethod.GET, "/api/v1/sellers/internal",
-                                "/api/v1/sellers/internal/*").permitAll()
+                                "/api/v1/sellers/internal/*",
+                                "/api/v1/sellers/internal/*/commission").permitAll()
+                        // Callback OAuth de Mercado Pago (state de un solo uso).
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/v1/sellers/me/mercadopago/callback").permitAll()
                         .anyRequest().hasAnyRole("BUYER", "SELLER", "ADMIN", "SUPPORT"))
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint((request, response, exception) -> {

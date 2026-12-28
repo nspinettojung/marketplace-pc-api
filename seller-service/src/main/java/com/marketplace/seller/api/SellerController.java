@@ -34,7 +34,17 @@ public class SellerController {
     }
 
     public record SellerResponse(String id, String email, String legalName, String cuit,
-                                 String status, Instant createdAt) {
+                                 String status, Instant createdAt, BigDecimal commissionRate,
+                                 String mpUserId, String mpConnectionStatus) {
+    }
+
+    public record SetCommissionRequest(BigDecimal commissionRate) {
+    }
+
+    public record MercadoPagoAuthorizeResponse(String authorizationUrl) {
+    }
+
+    public record MercadoPagoCallbackResponse(String mpUserId) {
     }
 
     public record OfferRequest(String productId, BigDecimal priceArs, int stock) {
@@ -54,6 +64,38 @@ public class SellerController {
     @GetMapping("/me")
     public SellerResponse me(Authentication authentication) {
         return toResponse(sellers.me(authentication.getName()));
+    }
+
+    @PutMapping("/me/commission")
+    public SellerResponse setCommission(Authentication authentication,
+                                        @RequestBody SetCommissionRequest request) {
+        if (request == null) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "el cuerpo es obligatorio");
+        }
+        sellers.setCommissionRate(authentication.getName(), request.commissionRate());
+        return toResponse(sellers.me(authentication.getName()));
+    }
+
+    @PostMapping("/me/mercadopago/authorize")
+    public MercadoPagoAuthorizeResponse authorizeMercadoPago(Authentication authentication) {
+        return new MercadoPagoAuthorizeResponse(
+                sellers.authorizeMercadoPago(authentication.getName()));
+    }
+
+    @GetMapping("/me/mercadopago/callback")
+    public MercadoPagoCallbackResponse callbackMercadoPago(
+            @RequestParam(name = "state") String state,
+            @RequestParam(name = "code") String code) {
+        return new MercadoPagoCallbackResponse(sellers.callbackMercadoPago(state, code));
+    }
+
+    @GetMapping("/internal/{id}/commission")
+    public SellerService.SellerCommissionView internalCommission(
+            @PathVariable("id") String id,
+            @RequestParam(name = "category", required = false) String category,
+            @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey) {
+        return sellers.commissionFor(id, category, apiKey);
     }
 
     @GetMapping("/internal")
@@ -98,6 +140,8 @@ public class SellerController {
 
     private SellerResponse toResponse(Seller seller) {
         return new SellerResponse(seller.getId(), seller.getEmail(), seller.getLegalName(),
-                seller.getCuit(), seller.getStatus().name(), seller.getCreatedAt());
+                seller.getCuit(), seller.getStatus().name(), seller.getCreatedAt(),
+                seller.getCommissionRate(), seller.getMpUserId(),
+                seller.getMpUserId() != null ? "LINKED" : "UNLINKED");
     }
 }

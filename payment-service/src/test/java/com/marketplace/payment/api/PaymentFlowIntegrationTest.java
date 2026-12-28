@@ -7,6 +7,8 @@ import com.marketplace.payment.invoicing.InvoiceIssuanceService;
 import com.marketplace.payment.model.PaymentStatus;
 import com.marketplace.payment.order.OrderClient;
 import com.marketplace.payment.order.OrderSnapshot;
+import com.marketplace.payment.seller.SellerClient;
+import com.marketplace.payment.seller.SplitProfile;
 import com.marketplace.payment.service.RefundService;
 import com.marketplace.payment.repository.PaymentRepository;
 import com.marketplace.payment.repository.RefundRepository;
@@ -57,6 +59,7 @@ class PaymentFlowIntegrationTest {
 
     @Autowired FakeOrder orders;
     @Autowired FakeGateway gateway;
+    @Autowired FakeSeller sellers;
     @Autowired FakeInventory inventory;
     @Autowired FakeInvoicing invoicing;
     @Autowired PaymentRepository payments;
@@ -93,6 +96,30 @@ class PaymentFlowIntegrationTest {
         @Primary
         FakeInvoicing invoicingClient() {
             return new FakeInvoicing();
+        }
+
+        @Bean
+        @Primary
+        FakeSeller sellerClient() {
+            return new FakeSeller();
+        }
+    }
+
+    static class FakeSeller implements SellerClient {
+
+        final Map<String, SplitProfile> profiles = new HashMap<>();
+
+        @Override
+        public SplitProfile byId(String sellerId, String category) {
+            return profiles.get(sellerId);
+        }
+
+        void put(SplitProfile profile) {
+            profiles.put(profile.sellerId(), profile);
+        }
+
+        void reset() {
+            profiles.clear();
         }
     }
 
@@ -179,11 +206,14 @@ class PaymentFlowIntegrationTest {
 
         private final List<String> paymentIds = new ArrayList<>();
         private final List<String> refundIds = new ArrayList<>();
+        private final List<List<SplitLine>> splitPayloads = new ArrayList<>();
         private RuntimeException refundFailure;
 
         @Override
-        public Preference createPreference(String paymentId, BigDecimal amountArs, String description) {
+        public Preference createPreference(String paymentId, BigDecimal amountArs, String description,
+                                           List<SplitLine> splitLines) {
             paymentIds.add(paymentId);
+            splitPayloads.add(splitLines == null ? List.of() : splitLines);
             return new Preference("pref-" + paymentId,
                     "https://sandbox.example.com/checkout?pref=" + paymentId);
         }
@@ -205,6 +235,7 @@ class PaymentFlowIntegrationTest {
         void reset() {
             paymentIds.clear();
             refundIds.clear();
+            splitPayloads.clear();
             refundFailure = null;
         }
     }
@@ -214,6 +245,7 @@ class PaymentFlowIntegrationTest {
         http = RestClient.builder().baseUrl("http://localhost:" + port).build();
         orders.reset();
         gateway.reset();
+        sellers.reset();
         inventory.reset();
         invoicing.reset();
         pendingIssuances.deleteAll();

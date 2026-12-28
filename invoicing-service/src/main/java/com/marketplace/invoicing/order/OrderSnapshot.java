@@ -8,7 +8,7 @@ public record OrderSnapshot(String id, String buyerEmail, Instant createdAt, Big
                             String status, List<SubOrderSnapshot> subOrders) {
 
     public record SubOrderSnapshot(String id, String sellerId, String status, BigDecimal subtotalArs,
-                                   List<ItemSnapshot> items) {
+                                   List<ItemSnapshot> items, String category) {
     }
 
     public record ItemSnapshot(String offerId, String productId, String name,

@@ -4,8 +4,13 @@ import com.marketplace.seller.catalog.CatalogClient;
 import com.marketplace.seller.catalog.CatalogClient.OfferSnapshot;
 import com.marketplace.seller.catalog.CatalogException;
 import com.marketplace.seller.identity.IdentityRoleClient;
+import com.marketplace.seller.mp.MercadoPagoAuthClient;
+import com.marketplace.seller.mp.MercadoPagoAuthClient.TokenResult;
 import com.marketplace.seller.model.Seller;
+import com.marketplace.seller.model.SellerConnection;
+import com.marketplace.seller.model.SellerConnectionStatus;
 import com.marketplace.seller.model.SellerStatus;
+import com.marketplace.seller.repository.SellerConnectionRepository;
 import com.marketplace.seller.repository.SellerRepository;
 import com.marketplace.security.InternalApiKeys;
 import com.marketplace.security.Roles;
@@ -33,16 +38,23 @@ public class SellerService {
     private static final BigDecimal MAX_PRICE = new BigDecimal("999999999");
 
     private final SellerRepository sellers;
+    private final SellerConnectionRepository connections;
     private final CatalogClient catalog;
     private final IdentityRoleClient identity;
+    private final MercadoPagoAuthClient mercadoPagoAuth;
+    private final CommissionService commissions;
     private final String internalApiKey;
 
-    public SellerService(SellerRepository sellers, CatalogClient catalog,
-                         IdentityRoleClient identity,
+    public SellerService(SellerRepository sellers, SellerConnectionRepository connections,
+                         CatalogClient catalog, IdentityRoleClient identity,
+                         MercadoPagoAuthClient mercadoPagoAuth, CommissionService commissions,
                          @Value("${internal.api-key}") String internalApiKey) {
         this.sellers = sellers;
+        this.connections = connections;
         this.catalog = catalog;
         this.identity = identity;
+        this.mercadoPagoAuth = mercadoPagoAuth;
+        this.commissions = commissions;
         this.internalApiKey = internalApiKey;
     }
 
@@ -68,7 +80,7 @@ public class SellerService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "el CUIT ya está registrado");
         }
         return sellers.save(new Seller(UUID.randomUUID().toString(), email, normalizedName, cuit,
-                Instant.now()));
+                Instant.now(), null));
     }
 
     public Seller me(String email) {
@@ -155,6 +167,81 @@ public class SellerService {
             throw new ResponseStatusException(HttpStatus.valueOf(exception.getStatus()),
                     exception.getMessage());
         }
+    }
+
+    @Transactional
+    public String authorizeMercadoPago(String email) {
+        Seller seller = me(email);
+        String state = CommissionService.newState();
+        connections.save(new SellerConnection(seller.getId(), state, Instant.now()));
+        return mercadoPagoAuth.authorizeUrl(state);
+    }
+
+    @Transactional
+    public String callbackMercadoPago(String state, String code) {
+        if (state == null || state.isBlank() || code == null || code.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "state y code son obligatorios");
+        }
+        SellerConnection connection = connections.findByState(state)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "state inválido o expirado"));
+        if (connection.getStatus() == SellerConnectionStatus.LINKED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "esta vinculación ya fue completada");
+        }
+        TokenResult token;
+        try {
+            token = mercadoPagoAuth.exchangeCode(code.trim());
+        } catch (ResponseStatusException exception) {
+            throw exception;
+        } catch (RuntimeException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                    "no se pudo vincular la cuenta de Mercado Pago");
+        }
+        if (token == null || token.userId() == null || token.userId().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                    "Mercado Pago no devolvió el identificador de cuenta");
+        }
+        String mpUserId = token.userId();
+        requireId(mpUserId, "mpUserId");
+        connection.link(mpUserId, Instant.now());
+        connections.save(connection);
+        Seller seller = sellers.findById(connection.getSellerId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "vendedor no encontrado"));
+        seller.linkMercadoPago(mpUserId);
+        sellers.save(seller);
+        return mpUserId;
+    }
+
+    @Transactional
+    public BigDecimal setCommissionRate(String email, BigDecimal rate) {
+        try {
+            return commissions.setSellerRate(email, rate);
+        } catch (IllegalArgumentException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, exception.getMessage());
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public SellerCommissionView commissionFor(String sellerId, String category, String apiKey) {
+        requireKey(apiKey);
+        Seller seller = find(sellerId);
+        CommissionService.CommissionRate rate = commissions.resolve(seller, category);
+        return new SellerCommissionView(seller.getId(), rate.rate(), rate.source(),
+                seller.getMpUserId(), connectionStatus(seller));
+    }
+
+    private String connectionStatus(Seller seller) {
+        return connections.findById(seller.getId())
+                .map(connection -> connection.getStatus().name())
+                .orElse(seller.getMpUserId() != null
+                        ? SellerConnectionStatus.LINKED.name() : "UNLINKED");
+    }
+
+    public record SellerCommissionView(String sellerId, BigDecimal commissionRate, String source,
+                                       String mpUserId, String connectionStatus) {
     }
 
     private Seller requireApproved(String email) {

@@ -25,6 +25,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @RestController
@@ -50,7 +51,8 @@ public class OrderController {
     }
 
     public record SubOrderResponse(String id, String sellerId, String status,
-                                   BigDecimal subtotalArs, List<ItemResponse> items,
+                                   BigDecimal subtotalArs, String category,
+                                   List<ItemResponse> items,
                                    Instant deliveredAt, List<StatusHistoryResponse> history) {
     }
 
@@ -227,7 +229,28 @@ public class OrderController {
                 .map(this::toResponse)
                 .toList();
         return new SubOrderResponse(subOrder.getId(), subOrder.getSellerId(), subOrder.getStatus().name(),
-                subOrder.getSubtotalArs(), items, subOrder.getDeliveredAt(), history);
+                subOrder.getSubtotalArs(), categoryOf(subOrder), items, subOrder.getDeliveredAt(), history);
+    }
+
+    private String categoryOf(SubOrder subOrder) {
+        return subOrder.getItems().stream()
+                .map(OrderItem::getProductId)
+                .filter(id -> id != null && !id.isBlank())
+                .findFirst()
+                .map(id -> id.toLowerCase(Locale.ROOT))
+                .map(id -> {
+                    if (id.contains("gpu") || id.contains("videocard") || id.contains("placa-de-video")) {
+                        return "GPU";
+                    }
+                    if (id.contains("cpu") || id.contains("procesador")) {
+                        return "CPU";
+                    }
+                    if (id.contains("mother") || id.contains("mainboard")) {
+                        return "MOTHERBOARD";
+                    }
+                    return "OTROS";
+                })
+                .orElse("OTROS");
     }
 
     private ItemResponse toResponse(OrderItem item) {
