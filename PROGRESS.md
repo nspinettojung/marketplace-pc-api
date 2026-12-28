@@ -3,7 +3,8 @@
 **Estado:** en curso
 **Actualizado:** 2026-12-28
 **Rama:** main
-**Sin commitear:** Fase 5.5 (split y comisiones configurables).
+**Sin commitear:** ninguno.
+**Siguiente:** Fase 6.1 (búsqueda, filtros y paginación en SQL en `catalog-service`).
 
 ## Objetivo
 Marketplace de componentes de PC del PRD (ARS, español, frontend externo vía `/api/v1`), en monorepo Maven. Alcance: MVP transaccional catálogo → pago. Historias 1 a 14 terminadas; fases post-MVP 1 (reproducibilidad), 2.1 (facturación resiliente), 2.2 (reserva expirada), 2.3 (reintento de pago), 2.4 (atomicidad/idempotencia), 3.1 (validación de IDs, textos y cantidades), 3.2 (seguridad de endpoints y tokens), 3.3 (contenedores y secretos), 4.1 (OpenAPI por servicio), 4.2 (observabilidad), 4.3 (api-gateway), 4.4 (RBAC base), 5.1 (devoluciones y arrepentimiento), 5.2 (reembolsos), 5.3 (retención y elegibilidad de liquidación), 5.4 (conciliación diaria) y 5.5 (split y comisiones configurables) completas. Fase 4 cerrada; Fase 5 en curso.
@@ -78,7 +79,7 @@ Historia 12 (reseñas) terminada. Nuevo `review-service` (puerto 8090, H2 + JWT)
 Historia 11 (envíos) terminada. Nuevo `shipping-service` (puerto 8089, H2 + JWT): `POST /api/v1/shipping/quotes` (público, zonas CABA/GBA/interior, tarifa base + kg real/volumétrico), `POST/GET /api/v1/shipping/shipments`, `GET /{id}/label` (PDF con OpenPDF), `GET /api/v1/shipping/tracking/{trackingNumber}` (público), `PATCH /{id}/status` (solo el vendedor dueño) y `POST /api/v1/shipping/webhooks/tracking` (`X-Internal-Api-Key`, idempotente por `eventId`). Operadores sandbox `CORREO_ARGENTINO`, `ANDREANI`, `PICKUP_BRANCH` y `PICKUP_SELLER`; el retiro en sucursal/local salta de `READY_FOR_PICKUP` a `DELIVERED`. `order-service` sumó `GET /api/v1/orders/sub-orders/{id}` y `PATCH /api/v1/orders/sub-orders/{id}/status` (internos, idempotentes) y sincroniza el estado global de la orden; el retiro puede entregar directo desde `PREPARING` sin pasar por `SHIPPED`. Se sembraron `seller-1`/`seller-2` aprobados en seller-service. Suite completa: **174 tests, 0 fallos**. Checks HTTP reales de envíos end-to-end: **72/72**.
 
 ## Siguiente paso
-Fases 1, 2.1 a 2.4, 3.1 a 3.3, 4.1 a 4.4, 5.1 a 5.5 completas (Fase 4 cerrada; Fase 5 en curso). Continúan las Fases 6 a 7 con las decisiones ya tomadas: media local + interfaz S3, `notification-service` mínimo y CI sin Testcontainers. Queda validar `docker compose up --build` con Docker real y las integraciones OAuth/split contra credenciales sandbox de Mercado Pago, además de saldar la deuda técnica por historia anotada abajo.
+Fases 1, 2.1 a 2.4, 3.1 a 3.3, 4.1 a 4.4 y 5.1 a 5.5 completas (Fase 4 cerrada; Fase 5 lista para cierre). El próximo paso es **Fase 6.1 (búsqueda, filtros y paginación en SQL)** en `catalog-service`: `Product.minPriceArs` denormalizado y actualizado al publicar/actualizar ofertas, `JpaSpecificationExecutor` + `Pageable`, migración con índices y contrato de API sin cambios (búsqueda por nombre/marca/categoría, filtros por specs y rango de precio, orden por precio y novedad, relevancia básica), con tests de combinaciones, paginación, orden y casos vacíos. Después siguen 6.2 (categorías y atributos obligatorios), 6.3 (moderación de productos maestros), 6.4 (carga masiva CSV de ofertas), 6.5 (comparador) y 6.6 (`media-service` en 8093), y más adelante Fase 7 con las decisiones ya tomadas: media local + interfaz S3, `notification-service` mínimo y CI sin Testcontainers. Queda validar `docker compose up --build` con Docker real y las integraciones OAuth/split contra credenciales sandbox de Mercado Pago, además de saldar la deuda técnica por historia anotada abajo.
 
 ## Pendiente
 - [x] Fase 1: Postgres/Flyway por servicio, Docker Compose y CI.
@@ -98,6 +99,7 @@ Fases 1, 2.1 a 2.4, 3.1 a 3.3, 4.1 a 4.4, 5.1 a 5.5 completas (Fase 4 cerrada; F
 - [x] Fase 5.3: cálculo por suborden de elegibilidad de liquidación tras período de retención, endpoint interno en `order-service` y columna `a_liquidar` en el resumen/CSV de backoffice (sin payout real).
 - [x] Fase 5.4: conciliación diaria por fecha ART en `payment-service` con tabla `reconciliation_reports`, interfaz de movimientos (MP + stub local), scheduler, endpoints internos y reporte `FAILED` reintenable.
 - [x] Fase 5.5: OAuth de vendedores con Mercado Pago y comisión configurable (`SELLER > CATEGORY > GLOBAL`) en `seller-service`, split por suborden en `payment-service` (`MP_UNLINKED_POLICY=BLOCK|ALLOW`), categoría en `order-service` y facturación de comisión desde la misma fuente en `invoicing-service`.
+- [ ] Fase 6.1: búsqueda, filtros y paginación en SQL en `catalog-service` (`Product.minPriceArs`, `JpaSpecificationExecutor` + `Pageable`, migración con índices, contrato de API sin cambios).
 - [ ] Validar `docker compose up --build` en una máquina con Docker real y evaluar Testcontainers para el CI.
 - [x] Historia 14: backoffice de reportes GMV/órdenes/comisiones (`backoffice-service`).
 - [ ] Deuda del backoffice: sin persistencia ni snapshots (los reportes se recalculan por HTTP en cada consulta); sin panel admin consolidado ni acciones de moderación/comisiones; sin reportes programados ni envío por mail; sin cupones (fuera de alcance de la historia 14).
