@@ -130,13 +130,14 @@ Sin `.env`, Compose falla a propósito (`${VAR:?}`). La imagen final corre con u
 - Fase 5.3: retención configurable (`SETTLEMENT_HOLDING_DAYS`, default 15 días) y cálculo de elegibilidad por suborden con endpoint interno en `order-service` y columna `a_liquidar` en el resumen/CSV del backoffice (sin payout real).
 - Fase 5.4: conciliación diaria en `payment-service` (`reconciliation_reports`, interfaz de movimientos con MP y stub local, scheduler a las 03:00 ART, endpoints internos idempotentes y reporte `FAILED` reintenable).
 - Fase 5.5: OAuth de vendedores con Mercado Pago y comisiones configurables en `seller-service` (`SELLER > CATEGORY > GLOBAL`), categoría en `order-service`, split por suborden con `items`/`marketplace_fee`/`split` y `MP_UNLINKED_POLICY` en `payment-service`, y facturación de comisión desde la misma fuente en `invoicing-service`.
-- Suite: **379 tests, 0 fallos**.
-- Próximas fases (6 a 7): nota de crédito; catálogo en SQL con moderación e imágenes; refresh tokens, login con Google, datos fiscales y administración.
+- Fase 6.1: búsqueda, filtros y paginación del catálogo en SQL (`Product.minPriceArs` denormalizado, `JpaSpecificationExecutor` + `Pageable`, `CatalogSpecifications`, `V4__catalog_search.sql` con backfill e índices y `sort` opcional `PRICE_ASC`/`PRICE_DESC`/`NEWEST`/`RELEVANCE` sin cambios de contrato).
+- Suite: **386 tests, 0 fallos**.
+- Próximas fases (6.2 a 7): categorías y atributos obligatorios, moderación, carga masiva de ofertas, comparador, media-service; nota de crédito; refresh tokens, login con Google, datos fiscales y administración.
 
 ## Limitaciones conocidas
 
 - Las integraciones externas (Mercado Pago, ARCA y operadores logísticos) están simuladas o en sandbox; no hay validación productiva.
-- La búsqueda y los filtros del catálogo todavía se resuelven en memoria; el pasaje a SQL está planificado.
+- La relevancia del catálogo es básica por coincidencia (sin ANALYZE ni sinónimos), los filtros de specs son exactos y no tipados, y el orden por reputación de vendedores queda para cuando exista esa señal.
 - Sin Kafka/RabbitMQ, Redis, Elasticsearch ni trazas distribuidas por ahora: hay correlation ID y métricas por servicio, sin colector central.
 - La spec OpenAPI se genera en runtime sin descripciones ni ejemplos por campo; Swagger UI sigue sirviéndose desde cada servicio y el gateway no lo expone.
 - Los defaults de desarrollo de JWT y clave interna están versionados solo para local/test; el perfil `docker` los rechaza.

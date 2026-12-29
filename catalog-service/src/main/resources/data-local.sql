@@ -144,3 +144,6 @@ INSERT INTO product_offers (product_id, id, seller_id, published, active, price_
 INSERT INTO product_offers (product_id, id, seller_id, published, active, price_ars, stock) VALUES ('gpu-202', 'offer-14', 'seller-2', TRUE, TRUE, 1500000, 1);
 INSERT INTO product_offers (product_id, id, seller_id, published, active, price_ars, stock) VALUES ('psu-501', 'offer-15', 'seller-1', TRUE, TRUE, 180000, 3);
 INSERT INTO product_offers (product_id, id, seller_id, published, active, price_ars, stock) VALUES ('psu-502', 'offer-16', 'seller-1', TRUE, TRUE, 110000, 4);
+
+UPDATE products SET created_at = CURRENT_TIMESTAMP;
+UPDATE products SET min_price_ars = (SELECT MIN(o.price_ars) FROM product_offers o WHERE o.product_id = products.id AND o.published = TRUE AND o.active = TRUE AND o.stock > 0 AND o.price_ars IS NOT NULL);

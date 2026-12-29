@@ -6,6 +6,8 @@ import com.marketplace.catalog.model.StockDecrement;
 import com.marketplace.catalog.repository.ProductRepository;
 import com.marketplace.catalog.repository.StockDecrementRepository;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,7 +21,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -68,24 +69,15 @@ public class CatalogService {
         this.internalApiKey = internalApiKey;
     }
 
-    public CatalogPage list(int page, int size, Map<String, String> filters, String query,
-                            BigDecimal minPrice, BigDecimal maxPrice) {
-        List<ComponentSummary> all = products.findAll().stream()
-                .map(this::toSummary)
-                .filter(summary -> matches(summary, filters))
-                .filter(summary -> matchesName(summary, query))
-                .filter(summary -> matchesPrice(summary, minPrice, maxPrice))
-                .sorted(Comparator.comparing(ComponentSummary::cheapestPriceArs,
-                        Comparator.nullsLast(Comparator.naturalOrder()))
-                        .thenComparing(ComponentSummary::id))
-                .toList();
-        List<ComponentSummary> items = all.stream()
-                .skip((long) page * size)
-                .limit(size)
-                .toList();
-        return new CatalogPage(items, all.size());
+    @Transactional(readOnly = true)
+    public CatalogPage list(CatalogQuery query) {
+        Page<Product> page = products.findAll(CatalogSpecifications.search(query),
+                PageRequest.of(query.page(), query.size()));
+        List<ComponentSummary> items = page.getContent().stream().map(this::toSummary).toList();
+        return new CatalogPage(items, page.getTotalElements());
     }
 
+    @Transactional(readOnly = true)
     public ComponentDetail detail(String id) {
         requireId(id, "id");
         return products.findById(id).map(this::toDetail)
@@ -125,8 +117,7 @@ public class CatalogService {
         }
         Offer updated = new Offer(offer.id(), offer.sellerId(), offer.published(), offer.active(),
                 offer.priceArs(), offer.stock() - quantity);
-        product.getOffers().removeIf(candidate -> candidate.id().equals(offerId));
-        product.addOffer(updated);
+        product.replaceOffer(offerId, updated);
         products.save(product);
         return new OfferSnapshot(updated.id(), product.getId(), product.getName(),
                 updated.sellerId(), updated.priceArs(), updated.stock(), updated.isAvailable());
@@ -167,8 +158,7 @@ public class CatalogService {
             Offer offer = entry.offer();
             Offer updated = new Offer(offer.id(), offer.sellerId(), offer.published(), offer.active(),
                     offer.priceArs(), offer.stock() - entry.quantity());
-            entry.product().getOffers().removeIf(candidate -> candidate.id().equals(offer.id()));
-            entry.product().addOffer(updated);
+            entry.product().replaceOffer(offer.id(), updated);
             products.save(entry.product());
             decrements.save(new StockDecrement(ledgerId(operationId, offer.id()), operationId,
                     offer.id(), entry.quantity(), now));
@@ -253,8 +243,7 @@ public class CatalogService {
         }
         Offer updated = new Offer(offer.id(), offer.sellerId(), offer.published(), offer.active(),
                 priceArs, stock);
-        product.getOffers().removeIf(candidate -> candidate.id().equals(offerId));
-        product.addOffer(updated);
+        product.replaceOffer(offerId, updated);
         products.save(product);
         return toSnapshot(product, updated);
     }
@@ -336,37 +325,12 @@ public class CatalogService {
                 .map(offer -> new OfferDetail(offer.id(), offer.sellerId(), offer.priceArs(), offer.stock()))
                 .toList();
         return new ComponentDetail(product.getId(), product.getName(), product.getCategory(),
-                product.getSpecifications(), offers);
-    }
-
-    private boolean matches(ComponentSummary summary, Map<String, String> filters) {
-        return filters.entrySet().stream()
-                .allMatch(entry -> entry.getValue().equals(summary.specifications().get(entry.getKey())));
-    }
-
-    private boolean matchesName(ComponentSummary summary, String query) {
-        return query == null || query.isBlank()
-                || summary.name().toLowerCase(Locale.ROOT).contains(query.toLowerCase(Locale.ROOT));
-    }
-
-    private boolean matchesPrice(ComponentSummary summary, BigDecimal min, BigDecimal max) {
-        if (min == null && max == null) {
-            return true;
-        }
-        if (summary.cheapestPriceArs() == null) {
-            return false;
-        }
-        return (min == null || summary.cheapestPriceArs().compareTo(min) >= 0)
-                && (max == null || summary.cheapestPriceArs().compareTo(max) <= 0);
+                Map.copyOf(product.getSpecifications()), offers);
     }
 
     private ComponentSummary toSummary(Product product) {
-        List<Offer> available = product.getOffers().stream().filter(Offer::isAvailable).toList();
-        BigDecimal cheapest = available.stream()
-                .map(Offer::priceArs)
-                .min(Comparator.naturalOrder())
-                .orElse(null);
+        BigDecimal cheapest = product.getMinPriceArs();
         return new ComponentSummary(product.getId(), product.getName(), product.getCategory(),
-                product.getSpecifications(), !available.isEmpty(), cheapest);
+                Map.copyOf(product.getSpecifications()), cheapest != null, cheapest);
     }
 }

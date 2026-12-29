@@ -1,5 +1,6 @@
 package com.marketplace.catalog.api;
 
+import com.marketplace.catalog.service.CatalogQuery;
 import com.marketplace.catalog.service.CatalogService;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -40,6 +41,7 @@ public class CatalogController {
             @RequestParam(name = "q", required = false) String q,
             @RequestParam(name = "minPrice", required = false) BigDecimal minPrice,
             @RequestParam(name = "maxPrice", required = false) BigDecimal maxPrice,
+            @RequestParam(name = "sort", required = false) String sort,
             @RequestParam Map<String, String> params) {
         if (page < 0 || size < 1 || size > MAX_PAGE_SIZE) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -54,10 +56,16 @@ public class CatalogController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "q no puede superar los " + MAX_QUERY_LENGTH + " caracteres");
         }
+        CatalogQuery.SortOption sortOption;
+        try {
+            sortOption = CatalogQuery.SortOption.from(sort);
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getMessage());
+        }
         Map<String, String> filters = new HashMap<>();
         params.forEach((key, value) -> {
             if (!key.equals("page") && !key.equals("size") && !key.equals("q")
-                    && !key.equals("minPrice") && !key.equals("maxPrice")) {
+                    && !key.equals("minPrice") && !key.equals("maxPrice") && !key.equals("sort")) {
                 if (key.length() > MAX_QUERY_LENGTH
                         || (value != null && value.length() > MAX_QUERY_LENGTH)) {
                     throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -66,7 +74,9 @@ public class CatalogController {
                 filters.put(key, value);
             }
         });
-        return catalog.list(page, size, filters, q, minPrice, maxPrice);
+        String category = filters.remove("category");
+        return catalog.list(new CatalogQuery(page, size, q, category,
+                minPrice, maxPrice, filters, sortOption));
     }
 
     private void validatePrice(String field, BigDecimal value) {
